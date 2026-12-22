@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+src=$0
+while [ -L "$src" ]; do
+  dir=$(CDPATH= cd -- "$(dirname -- "$src")" && pwd)
+  target=$(readlink "$src")
+  case $target in
+    /*) src=$target ;;
+    *) src=$dir/$target ;;
+  esac
+done
+dir=$(CDPATH= cd -- "$(dirname -- "$src")" && pwd)
+exec bun "$dir/../src/index.ts" "$@"

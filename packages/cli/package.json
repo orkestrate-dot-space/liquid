@@ -1,0 +1,22 @@
+{
+  "name": "@liquid/cli",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/orkestrate-dot-space/liquid",
+  "type": "module",
+  "description": "The liquid command line",
+  "bin": {
+    "liquid": "./bin/liquid"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "liquid": "workspace:*",
+    "@liquid/http": "workspace:*"
+  },
+  "devDependencies": {
+    "@liquid/testing": "workspace:*"
+  }
+}

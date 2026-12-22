@@ -1,0 +1,109 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "liquid-workspace",
+    },
+    "examples/hello": {
+      "name": "@liquid/example-hello",
+      "version": "0.1.0",
+      "dependencies": {
+        "@liquid/cli": "workspace:*",
+        "@liquid/http": "workspace:*",
+        "@liquid/ui": "workspace:*",
+        "liquid": "workspace:*",
+      },
+    },
+    "packages/cli": {
+      "name": "@liquid/cli",
+      "version": "0.1.0",
+      "bin": {
+        "liquid": "./bin/liquid",
+      },
+      "dependencies": {
+        "@liquid/http": "workspace:*",
+        "liquid": "workspace:*",
+      },
+      "devDependencies": {
+        "@liquid/testing": "workspace:*",
+      },
+    },
+    "packages/core": {
+      "name": "liquid",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@liquid/testing": "workspace:*",
+      },
+    },
+    "packages/http": {
+      "name": "@liquid/http",
+      "version": "0.1.0",
+      "dependencies": {
+        "liquid": "workspace:*",
+      },
+      "devDependencies": {
+        "@liquid/testing": "workspace:*",
+      },
+    },
+    "packages/sandbox": {
+      "name": "@liquid/sandbox",
+      "version": "0.1.0",
+    },
+    "packages/testing": {
+      "name": "@liquid/testing",
+      "version": "0.1.0",
+      "dependencies": {
+        "@liquid/cli": "workspace:*",
+        "@liquid/http": "workspace:*",
+        "@liquid/sandbox": "workspace:*",
+        "@liquid/trials": "workspace:*",
+        "@liquid/ui": "workspace:*",
+        "liquid": "workspace:*",
+      },
+    },
+    "packages/trials": {
+      "name": "@liquid/trials",
+      "version": "0.1.0",
+      "dependencies": {
+        "@liquid/cli": "workspace:*",
+        "@liquid/http": "workspace:*",
+        "@liquid/sandbox": "workspace:*",
+        "@liquid/ui": "workspace:*",
+        "liquid": "workspace:*",
+      },
+      "devDependencies": {
+        "@liquid/testing": "workspace:*",
+      },
+    },
+    "packages/ui": {
+      "name": "@liquid/ui",
+      "version": "0.1.0",
+      "dependencies": {
+        "@liquid/http": "workspace:*",
+        "liquid": "workspace:*",
+      },
+      "devDependencies": {
+        "@liquid/testing": "workspace:*",
+        "@liquid/trials": "workspace:*",
+      },
+    },
+  },
+  "packages": {
+    "@liquid/cli": ["@liquid/cli@workspace:packages/cli"],
+
+    "@liquid/example-hello": ["@liquid/example-hello@workspace:examples/hello"],
+
+    "@liquid/http": ["@liquid/http@workspace:packages/http"],
+
+    "@liquid/sandbox": ["@liquid/sandbox@workspace:packages/sandbox"],
+
+    "@liquid/testing": ["@liquid/testing@workspace:packages/testing"],
+
+    "@liquid/trials": ["@liquid/trials@workspace:packages/trials"],
+
+    "@liquid/ui": ["@liquid/ui@workspace:packages/ui"],
+
+    "liquid": ["liquid@workspace:packages/core"],
+  }
+}

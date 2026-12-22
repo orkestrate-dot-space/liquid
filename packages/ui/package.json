@@ -1,0 +1,22 @@
+{
+  "name": "@liquid/ui",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/orkestrate-dot-space/liquid",
+  "type": "module",
+  "description": "A browser shell whose panels are live components",
+  "exports": {
+    ".": "./src/index.ts",
+    "./panels/*": "./src/panels/*.ts",
+    "./projection": "./src/projection.ts"
+  },
+  "dependencies": {
+    "liquid": "workspace:*",
+    "@liquid/http": "workspace:*"
+  },
+  "devDependencies": {
+    "@liquid/testing": "workspace:*",
+    "@liquid/trials": "workspace:*"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "@liquid/trials",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/orkestrate-dot-space/liquid",
+  "type": "module",
+  "description": "Sandboxed trial copies of a running system, scored by a pinned metric",
+  "exports": {
+    ".": "./src/index.ts",
+    "./panel": "./src/panel.ts"
+  },
+  "dependencies": {
+    "liquid": "workspace:*",
+    "@liquid/http": "workspace:*",
+    "@liquid/sandbox": "workspace:*",
+    "@liquid/cli": "workspace:*",
+    "@liquid/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@liquid/testing": "workspace:*"
+  }
+}

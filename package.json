@@ -1,0 +1,16 @@
+{
+  "name": "liquid-workspace",
+  "description": "The framework for building liquid software",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/orkestrate-dot-space/liquid",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "link:all": "for p in core cli http trials ui sandbox; do (cd packages/$p && bun link) || exit 1; done"
+  }
+}

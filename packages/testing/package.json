@@ -1,0 +1,21 @@
+{
+  "name": "@liquid/testing",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/orkestrate-dot-space/liquid",
+  "type": "module",
+  "description": "Test helpers and toy components for liquid packages",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures/*": "./src/fixtures/*"
+  },
+  "dependencies": {
+    "liquid": "workspace:*",
+    "@liquid/http": "workspace:*",
+    "@liquid/ui": "workspace:*",
+    "@liquid/trials": "workspace:*",
+    "@liquid/sandbox": "workspace:*",
+    "@liquid/cli": "workspace:*"
+  }
+}
