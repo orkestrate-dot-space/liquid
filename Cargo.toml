@@ -1,0 +1,31 @@
+[package]
+name = "liquid"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/orkestrate-dot-space/liquid"
+publish = false
+description = "Runs an app made of plugins, in any language, and changes it while it is being used"
+
+[dependencies]
+flate2 = "1.1"
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+# Numbers and the order of fields come out as they went in.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.11"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[build-dependencies]
+flate2 = "1.1"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

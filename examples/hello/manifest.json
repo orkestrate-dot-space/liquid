@@ -1,8 +1,0 @@
-{
-  "components": [
-    "@liquid/http",
-    "@liquid/ui",
-    "@liquid/ui/panels/components",
-    "./hello.ts"
-  ]
-}

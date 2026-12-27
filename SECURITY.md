@@ -1,12 +1,27 @@
 # Security
 
-Liquid is a **v0.1.0 Developer Preview**. Know these boundaries before deploying or granting agent access:
+Read this before you install an app or a plugin, or let an agent do it:
 
-- **In-process components are trusted code.** A component loaded into the core has full OS access regardless of what it declares in `inject`. Run untrusted code in a sandboxed process (`@liquid/sandbox` / `@liquid/trials`).
-- **Trials isolate the live system until promotion, not after.** A hostile candidate running inside a trial can fake its own score or reported state, and once promoted it runs in-process with full access. Review candidates before promoting them.
-- **Scoped tokens limit HTTP only.** The Unix control socket (`core.sock`) is unauthenticated owner-level access, protected by the data directory's `0700` permissions and sandbox mounts.
-- **No TLS or multi-user auth.** `@liquid/http` binds to loopback (`127.0.0.1`) or a Unix socket by default.
+- **Apps and plugins can do anything you can do on your computer.** Liquid has no permission system. Install only what
+  you trust. After `add LINK`, none of the plugin's code runs until you load it, so read it first. `install LINK`
+  starts the app at once.
+- **An agent that can run an app's command can change the app.** That is the point of Liquid. Every version is kept,
+  with who made it and why, and `undo` takes one back. It cannot take back what the app did elsewhere, such as an
+  email it sent.
+- **Only your user account can reach a running app.** On Linux and Mac it listens on a socket that only your account
+  can open. On Windows it listens on a local port and asks for a key, kept in your user folder unless you set
+  `LIQUID_DATA` to another place. Other programs running as you can reach it too. The optional `http` and `web`
+  plugins open a local port of their own, protected by a key.
+- **Saved data is not encrypted.** A storage plugin can encrypt it, but copies made before a change of data format
+  stay readable.
+- **Prebuilt programs are trusted.** If an app comes with programs built by its maker, Liquid uses them when they
+  claim to match the source beside them. It does not verify that claim.
+- **What Liquid contacts by itself.** While an app runs, it checks once a day whether the repositories that the app
+  and its plugins came from have something newer. Some `liquid` commands, such as `list` and `init`, check GitHub for
+  a newer Liquid when you type them in a terminal, at most once a day. Both use `git ls-remote` and send nothing about
+  you or your apps. `LIQUID_NO_UPDATE_NOTIFIER=1` turns both off. Installing, building and updating download what they
+  need.
 
 ## Reporting a vulnerability
 
-Please email **support@orkestrate.space** with a description and reproduction steps instead of opening a public issue.
+Please email **support@orkestrate.space** with a description and steps to reproduce it. Don't open a public issue.

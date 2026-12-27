@@ -1,0 +1,80 @@
+name: Liquid
+
+on:
+  push:
+    paths: ['src/**', 'tests/**', 'docs/**', 'Cargo.*', 'build.*', 'install.*', 'package.json', '.github/workflows/liquid.yml']
+  pull_request:
+    paths: ['src/**', 'tests/**', 'docs/**', 'Cargo.*', 'build.*', 'install.*', 'package.json', '.github/workflows/liquid.yml']
+  workflow_dispatch:
+
+concurrency: { group: '${{ github.ref }}', cancel-in-progress: true }
+permissions: { contents: read }
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: orkestrate-dot-space/liquid-plugins
+          path: liquid-plugins
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - name: Get Blood
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/raw/v0.0.22/tools/install/install.sh -o "$RUNNER_TEMP/blood.sh"
+          bash "$RUNNER_TEMP/blood.sh" --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: bun install
+      - run: ./build.sh
+      - name: Test
+        env:
+          LIQUID_PLUGINS_REPO: ${{ github.workspace }}/liquid-plugins
+        run: |
+          bad=0
+          for s in promises commands get app takeover cli install place talk parts passing pipes python blood global safety; do echo "== $s"; bun test tests/$s.spec.ts || bad=1; done
+          cargo test --release || bad=1
+          exit $bad
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: orkestrate-dot-space/liquid-plugins
+          path: liquid-plugins
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - run: bun install
+      - run: ./build.sh
+      - name: Test
+        env:
+          LIQUID_PLUGINS_REPO: ${{ github.workspace }}/liquid-plugins
+        run: |
+          bad=0
+          all="promises app takeover talk parts cli install get commands place passing python global safety"
+          # Four at a time: more, and starting a program takes seconds.
+          one() { timeout 500 bun test --timeout 120000 tests/$1.spec.ts > $1.log 2>&1; echo $? > $1.code; }; export -f one
+          echo $all | xargs -n1 -P4 bash -c 'one $0'
+          for s in $all; do echo "== $s"; cat $s.log; [ "$(cat $s.code)" = 0 ] || bad=1; done
+          cargo test --release || bad=1
+          exit $bad

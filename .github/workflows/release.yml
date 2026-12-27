@@ -1,0 +1,105 @@
+# Builds the files that people install, and does what the README says with them on clean machines. A tag such as v0.2.0 also
+# puts them in a draft release; a person publishes it.
+name: Release
+
+on:
+  push: { tags: ['v*'] }
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: mac-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: mac-x64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
+      - run: ./build.sh --target ${{ matrix.target }}
+        # So that Windows needs nothing else installed to run it.
+        env: { RUSTFLAGS: "${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}" }
+      - if: runner.os != 'Windows'
+        run: tar -czf liquid-${{ matrix.name }}.tar.gz -C target/${{ matrix.target }}/release liquid
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive target/${{ matrix.target }}/release/liquid.exe liquid-${{ matrix.name }}.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ matrix.name }}', path: 'liquid-${{ matrix.name }}.*' }
+
+  files:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: release, merge-multiple: true }
+      - run: cp install.{sh,ps1} release/ && cd release && sha256sum *.tar.gz *.zip > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: release }
+
+  try:
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, image: 'ubuntu:24.04' }
+          - { os: ubuntu-latest, image: 'ubuntu:22.04' }
+          - { os: ubuntu-latest, image: 'debian:12' }
+          - { os: ubuntu-24.04-arm, image: 'ubuntu:24.04' }
+          - { os: macos-latest }
+          - { os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      # The files come from this machine, because this release is not published yet.
+      - run: |
+          (cd release && python3 -m http.server 8123 --bind 127.0.0.1 > /dev/null 2>&1 &)
+          sleep 1
+          if [ -n "${{ matrix.image }}" ]; then
+            docker run --rm --network host -v "$PWD:/src:ro" ${{ matrix.image }} sh -ec '
+              apt-get update -q >/dev/null && apt-get install -qy curl git unzip procps ca-certificates >/dev/null 2>&1
+              bash /src/tests/readme.sh http://127.0.0.1:8123'
+          else
+            bash tests/readme.sh http://127.0.0.1:8123
+          fi
+
+  # The PowerShell that every Windows has.
+  try-windows:
+    needs: files
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - shell: powershell
+        run: |
+          Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','release' -WindowStyle Hidden
+          Start-Sleep 2
+          ./tests/readme.ps1 http://127.0.0.1:8123
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [files, try, try-windows]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "Liquid ${GITHUB_REF_NAME#v}" --generate-notes release/*
+        env: { GH_TOKEN: '${{ github.token }}' }

@@ -1,31 +1,35 @@
 # Contributing
 
-Thanks for contributing to Liquid.
+Liquid is split across two repositories:
 
-## Setup
+- **`liquid`** (this repo): the single zero-dependency Rust binary (`src/`), docs (`docs/`), and integration tests
+  (`tests/`).
+- **[`liquid-plugins`](https://github.com/orkestrate-dot-space/liquid-plugins)**: official language builders
+  (`typescript`, `python`, `blood`), core replacers (`storage`, `history`, `http`, `web`, `files`, `pipes`), shared
+  primitives (`handles`, `bus`), templates, and editable CLI command overrides.
 
-- Install [Bun](https://bun.sh) (Linux is the primary tested platform; `@liquid/trials` uses `bubblewrap`).
-- Install dependencies and run the suite:
+Building `liquid` needs only **Rust** (and Git at runtime):
 
-```bash
-bun install --frozen-lockfile
-bun test
+```sh
+./build.sh       # runs cargo build --release -> target/release/liquid
+cargo test
 ```
 
-## Layout
+Running the full integration test suite (`tests/`) also uses Bun, Python 3, and (for the Blood suite on Linux/Mac)
+Blood and Clang:
 
-- `packages/core` (`liquid`) — core runtime: components, swaps, generations, rollback, fork, control socket
-- `packages/http` (`@liquid/http`) — HTTP routes, SSE event streams, scoped tokens, CLI command discovery
-- `packages/cli` (`@liquid/cli`) — the `liquid` CLI
-- `packages/trials` (`@liquid/trials`) — sandboxed trial copies, pinned metrics, promotion
-- `packages/sandbox` (`@liquid/sandbox`) — `bwrap` sandboxes
-- `packages/ui` (`@liquid/ui`) — browser shell and live panels
-- `packages/testing` (`@liquid/testing`) — shared test helpers and fixtures
-- `examples/hello` — minimal runnable example
+```sh
+bun test         # tests target/release/liquid from the outside, as people use it
+```
 
-## Pull requests
-
-- Keep changes small and focused on one package or behavior.
-- Add or update tests under `packages/<name>/tests/*.spec.ts` (shared test helpers live in `packages/testing`).
-- Update `docs/guarantees.md` if a change alters a documented guarantee or limit.
-- Ensure `bun test` passes before opening a PR.
+- Keep each change small and about one thing. Add a test that fails without it.
+- The tests in `tests/` use Liquid from the outside, as people and agents do. They have to pass on Linux, Mac and
+  Windows. The tests for `pipes` and for Blood run on Linux and Mac only.
+- `tests/promises.spec.ts` tests what Liquid promises its users. Never weaken its assertions.
+- On Linux, `./build.sh` links against the system's C library. Released builds use musl instead, so they run on any
+  distribution: see [.github/workflows/release.yml](.github/workflows/release.yml).
+- `tests/readme.sh ADDRESS` follows the front page step by step on a machine without Liquid. `ADDRESS` is where the
+  release files are.
+- If you change something people see, update the guides too: `docs/` and `README.md` (here), or the plugin's
+  `README.md` in `liquid-plugins`.
+- Before you add a feature, ask whether a plugin could do it. If so, put it in a plugin.
