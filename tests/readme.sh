@@ -14,9 +14,18 @@ cat out
 says 'Installed Liquid'
 [ ! -e "$home/.bun" ] || { echo 'Bun should not be installed'; exit 1; }
 
-# What someone gets who opens a new terminal afterwards, with nothing else done.
-fresh() { env -i HOME="$1" SHELL=/bin/bash PATH="/usr/bin:/bin" TERM=dumb bash -ic "$2" > out 2>&1 || { cat out; exit 1; }; }
+# What someone gets who opens a new terminal afterwards, with nothing else done. On a Mac that is a login shell, which reads
+# .profile and not .bashrc.
+if [ "$(uname -s)" = Darwin ]; then new=-lic; settings=.profile; else new=-ic; settings=.bashrc; fi
+fresh() { env -i HOME="$1" SHELL=/bin/bash PATH="/usr/bin:/bin" TERM=dumb bash "$new" "$2" > out 2>&1 || { cat out; exit 1; }; }
 fresh "$home" 'liquid --version'; echo 'ok: a new terminal finds liquid'
+# The shell that a Mac comes with.
+if [ "$(uname -s)" = Darwin ]; then
+  mkdir "$home/zsh"
+  env -i HOME="$home/zsh" SHELL=/bin/zsh LIQUID_FROM="$from" PATH="/usr/bin:/bin" TERM=dumb sh -c "curl -fsSL '$from/install.sh' | sh" > out 2>&1 || { cat out; exit 1; }
+  env -i HOME="$home/zsh" SHELL=/bin/zsh PATH="/usr/bin:/bin" TERM=dumb zsh -lic 'liquid --version' > out 2>&1 || { cat out; exit 1; }
+  echo 'ok: a new terminal with zsh finds liquid'
+fi
 
 run() { "${clean[@]}" PATH="$home/.local/bin:/usr/bin:/bin" bash -euc "$1" > out 2>&1 || { cat out; exit 1; }; }
 
@@ -28,7 +37,7 @@ run "liquid init hello && cd hello && ./hello hi && ./hello stop"; says 'hello w
 # 3. Re-running installer upgrades cleanly in place.
 "${clean[@]}" bash -c "curl -fsSL '$from/install.sh' | sh" > out 2>&1 || { cat out; exit 1; }
 says 'Installed Liquid'
-[ "$(grep -c '.local/bin' "$home/.bashrc")" = 1 ] || { echo 'the PATH was added twice'; cat "$home/.bashrc"; exit 1; }
+[ "$(grep -c '.local/bin' "$home/$settings")" = 1 ] || { echo 'the PATH was added twice'; cat "$home/$settings"; exit 1; }
 
 # 4. Someone without Liquid installs the shared Git app directly via install.sh.
 (cd hello && git init -q && git add -A && git -c user.name=maker -c user.email=maker@localhost commit -qm first)
@@ -48,5 +57,5 @@ mkdir -p "$home/other/bin" && cp "$home/.local/bin/liquid" "$home/other/bin/"
 env -i HOME="$home/other" SHELL=/bin/bash LIQUID_FROM="$from" TERM=dumb PATH="$home/other/bin:/usr/bin:/bin" bash -c "curl -fsSL '$from/install.sh' | sh -s -- '$app'" > out 2>&1 || { cat out; exit 1; }
 says 'Installed hello.'
 [ ! -e "$home/other/.local/bin/liquid" ] || { echo 'a second Liquid was installed'; exit 1; }
-env -i HOME="$home/other" PATH="$home/other/bin:/usr/bin:/bin" liquid uninstall hello --yes > /dev/null
+env -i HOME="$home/other" PATH="$home/other/bin:/usr/bin:/bin" "$home/other/bin/liquid" uninstall hello --yes > /dev/null
 echo "all release smoke checks passed on $(uname -sm)"
