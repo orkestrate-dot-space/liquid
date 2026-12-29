@@ -2,7 +2,7 @@
 #   irm https://github.com/orkestrate-dot-space/liquid/releases/latest/download/install.ps1 | iex
 #
 # Environment variables:
-#   $env:LIQUID_VERSION = 'v0.3.0'   installs that version instead of the newest
+#   $env:LIQUID_VERSION = 'v0.4.0'   installs that version instead of the newest
 #   $env:LIQUID_BIN = 'C:\some\bin'  puts liquid.exe there instead of ~\.local\bin
 #   $env:LIQUID_NO_PATH = '1'        leaves your PATH alone
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)

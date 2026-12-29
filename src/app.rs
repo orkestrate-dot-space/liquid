@@ -1962,6 +1962,7 @@ fn difference(before: &[Value], after: &[Value]) -> Vec<String> {
         match same(t) {
             None => Some(format!("{name} is new")),
             Some(b) if b["input"] != t["input"] => Some(format!("{name} takes different input")),
+            Some(b) if b["output"] != t["output"] => Some(format!("{name} gives a different answer")),
             Some(b) if b["description"] != t["description"] => Some(format!("{name} is described differently")),
             _ => None,
         }

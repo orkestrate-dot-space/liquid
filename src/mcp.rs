@@ -6,6 +6,8 @@ use std::{collections::{HashMap, HashSet}, io::Write, path::PathBuf, process::ex
 
 /// Agent apps give up on a server that does not greet them soon, and a first build can take a minute.
 const FIRST_MS: u64 = 8000;
+/// The field of a structured answer that says what changed in the app.
+const NEWS: &str = "_news";
 const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
 #[derive(Default)]
@@ -124,10 +126,15 @@ impl Server {
         if let Some(mut v) = self.ask_theirs(&all) && v["result"]["tools"].is_array() { return Ok(v["result"]["tools"].take()) }
         let tools = self.reach()?.ask("agentTools", nothing())?;
         Ok(tools.as_array().into_iter().flatten().map(|t| {
-            let mut v = json!({ "name": t["name"], "description": t["description"], "inputSchema": t["input"] });
+            let mut v = json!({ "name": t["name"], "description": t["description"], "inputSchema": t["input"], "_meta": { "liquid/tool": t["tool"] } });
+            if tells(&t["output"]) { v["outputSchema"] = t["output"].clone() }
             if t["readOnly"] == true { v["annotations"] = json!({ "readOnlyHint": true }) }
             v
         }).collect())
+    }
+    /// What the agent was told that a tool gives.
+    fn output_of(&self, name: &Value) -> Option<Value> {
+        lock(&self.state).listed.as_ref()?.as_array()?.iter().find(|t| t["name"] == *name)?.get("outputSchema").cloned()
     }
     /// Tells the agent when the tools it was shown have changed.
     fn look_again(self: &Arc<Self>) {
@@ -177,19 +184,43 @@ impl Server {
                     r = call();
                 }
                 lock(&self.state).calls.remove(id);
-                let bad = r.is_err();
-                let mut content = r.map_or_else(|e| vec![json!({ "type": "text", "text": e })], |v| content_of(&v));
+                let mut bad = r.is_err();
+                let mut structured = None;
+                let mut content = r.map_or_else(|e| vec![json!({ "type": "text", "text": e })], |v| {
+                    let Some(schema) = self.output_of(&p["name"]) else { return content_of(&v) };
+                    // An agent app that checks answers throws away one that is not as announced.
+                    match crate::input::as_said(&schema, &v) {
+                        Ok(v) => structured = Some(v),
+                        Err(why) => { bad = true; return vec![json!({ "type": "text", "text": format!("{} did its work, but what it gave is not what its output type says: {why}. It gave: {}", text(&p["name"]), text(&v)) })] }
+                    }
+                    content_of(&v)
+                });
                 // Asked without holding the lock, which what the app says at that moment needs too.
                 let client = lock(&self.state).client.clone();
                 let new = client.and_then(|c| c.ask("newer", nothing()).ok());
                 if let Some(Value::String(new)) = new { lock(&self.state).news.push(new) }
                 let news = std::mem::take(&mut lock(&self.state).news);
-                if !news.is_empty() { content.push(json!({ "type": "text", "text": format!("[{}]", news[news.len().saturating_sub(3)..].join("\n")) })) }
-                Ok(json!({ "content": content, "isError": bad }))
+                if !news.is_empty() {
+                    let news = news[news.len().saturating_sub(3)..].join("\n");
+                    // Some agent apps show only the structured part when there is one.
+                    if let Some(Value::Object(o)) = &mut structured { o.entry(NEWS).or_insert_with(|| news.clone().into()); }
+                    content.push(json!({ "type": "text", "text": format!("[{news}]") }));
+                }
+                let mut answer = json!({ "content": content, "isError": bad });
+                if let Some(v) = structured { answer["structuredContent"] = v }
+                Ok(answer)
             }
             _ => Err((-32601, format!("no method {method}"))),
         }
     }
+}
+
+/// Whether an agent learns something from this type of an answer, and can be told: MCP has only objects there. A picture has to stay
+/// out of the structured part, where it would be shown as text.
+fn tells(output: &Value) -> bool {
+    let some = |k: &str| output[k].as_object().is_some_and(|o| !o.is_empty()) || output[k].as_array().is_some_and(|a| !a.is_empty());
+    let kind = output["properties"]["type"]["enum"][0].as_str().unwrap_or("");
+    output["type"] == "object" && (some("properties") || some("additionalProperties") || some("anyOf")) && !["image", "audio", "resource", "resource_link"].contains(&kind)
 }
 
 /// What a tool gave, for an agent. MCP's own content, such as a picture, goes on as it is, and anything else as text.

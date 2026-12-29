@@ -168,6 +168,12 @@ fn is(v: &Value, kind: &str) -> bool {
 fn a(kind: &str) -> &str {
     match kind { "string" => "a string", "number" => "a number", "integer" => "a whole number", "boolean" => "true or false", "array" => "a list", "object" => "an object", "null" => "null", k => k }
 }
+/// What a tool gave, as its `output` says it is, or what is wrong with it.
+pub fn as_said(schema: &Value, v: &Value) -> Result<Value, String> {
+    let (mut v, mut wrong) = (v.clone(), vec![]);
+    look(schema, &mut v, "", &mut wrong);
+    if wrong.is_empty() { Ok(v) } else { Err(wrong.join("; ").replace("the input must", "it must")) }
+}
 /// Looks only at what it knows of JSON Schema, so a schema that says more never refuses an input that is right.
 fn look(schema: &Value, v: &mut Value, at: &str, wrong: &mut Vec<String>) {
     let name = if at.is_empty() { "the input" } else { at };

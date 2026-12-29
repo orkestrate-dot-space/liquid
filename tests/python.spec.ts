@@ -16,7 +16,7 @@ test('functions are tools, hints and docstrings say what they take, and what the
 from typing import Literal, Optional, TypedDict
 try: from typing import NotRequired
 except ImportError: pass
-from liquid import caller, state
+from liquid import caller, read_only, state
 class Item(TypedDict):
     name: str
     count: int
@@ -39,7 +39,10 @@ def save(item: Item, kind: Kind = "big", tags: list[str] | None = None, limit: O
     print("a print does no harm")
     items.set(item["name"], {"item": item, "kind": kind, "tags": tags, "by": caller()})
     return f"Kept {item['name']}"
-async def count(): return len(items.all())
+@read_only
+async def count() -> int: return len(items.all())
+@read_only
+def one(key: str) -> Item: return items.get(key)["item"]
 def more(key: str): return items.update(key, lambda n: (n or 0) + 1)
 def some(start: str = None, limit: int = None, last: bool = False): return [k for k, _ in items.all(start=start, limit=limit, last=last)]
 def find(text): return items.search(text)
@@ -51,12 +54,15 @@ def _hidden(): pass
 ` }, PY)
   const { app } = at
   const tools = await app.tools()
-  expect(tools.map((t) => t.name.slice(2))).toEqual(['save', 'count', 'more', 'some', 'find', 'drop', 'bad', 'odd', 'nan'])
+  expect(tools.map((t) => t.name.slice(2))).toEqual(['save', 'count', 'one', 'more', 'some', 'find', 'drop', 'bad', 'odd', 'nan'])
   expect(tools[0].description).toStartWith('Keeps an item.\n\nSecond line.')
   expect(tools[0].description).not.toContain('with its count')
   expect(tools[0].input.properties.item).toMatchObject({ type: 'object', required: ['name', 'count'], description: 'What to keep, with its count.' })
   expect(tools[0].input.properties.kind).toEqual({ enum: ['big', 'small'], description: 'How big.' })
   expect(tools[0].input.required).toEqual(['item'])
+  expect([tools[0].output, tools[0].readOnly]).toEqual([undefined, undefined])
+  expect(tools[1]).toMatchObject({ readOnly: true, output: { type: 'integer' } })
+  expect(tools[2]).toMatchObject({ readOnly: true, output: { type: 'object', properties: { count: { type: 'integer' } }, required: ['name', 'count'] } })
   expect(await app.call('a.save', { item: { name: 'mi\ud83d\ude00', count: 1 }, tags: ['x'] }, 'me')).toBe('Kept mi😀')
   expect(await why(app.call('a.save', { item: { name: 'x', count: 'two' } }, 'me'))).toContain('must be')
   expect(await why(app.call('a.save', { item: { name: 'x', count: 2 }, kind: 'huge' }, 'me'))).toContain('kind')
@@ -65,6 +71,7 @@ def _hidden(): pass
   expect(await why(app.call('a.bad', {}, 'me'))).toStartWith('say please')
   expect(await app.call('a.odd', {}, 'me')).toBe('\ufffdx')
   expect(await why(app.call('a.nan', {}, 'me'))).toContain('JSON')
+  expect(await app.call('a.one', { key: 'mi😀' }, 'me')).toEqual({ name: 'mi😀', count: 1 })
   await Promise.all(Array.from({ length: 20 }, () => app.call('a.more', { key: 'n' }, 'me')))
   expect(await app.call('a.more', { key: 'n' }, 'me')).toBe(21)
   expect(await app.call('a.find', { text: 'big' }, 'me')).toEqual([['mi😀', { item: { name: 'mi😀', count: 1 }, kind: 'big', tags: ['x'], by: 'me' }]])

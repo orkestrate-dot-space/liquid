@@ -146,6 +146,54 @@ test('a plugin can ask for every tool, also those that liquid.json hides from ag
   expect(await app.call('a.names', { all: true }, 'x')).toEqual(['a.names', 'a.say', 'b.deep'])      // `on` is Liquid's to call
 })
 
+test('an agent is told what a tool gives and whether it changes anything, and gets answers with a structure', async () => {
+  const code = (more = '') => `interface Note { title: string, /** In characters. */ size: number, due?: string | null }
+/** Every note. @readonly */
+export async function all({ due }: { due?: string } = {}): Promise<{ notes: Note[] }> { return { notes: [{ title: 'milk', size: 4, due: due ?? null }] } }
+/**
+ * One note.
+ *
+ * @readonly
+ */
+export const one = async (): Promise<Note> => ({ title: 'milk', size: 4, due: undefined })
+/** Write to a@b.org. */
+export async function wrong(): Promise<Note> { return { title: 'milk' } as any }
+export function either(): { a: string } | { b: number } { return { b: 1 } }
+export async function list(): Promise<string[]> { return ['x'] }
+export async function shot(): Promise<{ type: 'image', file: string }> { return { type: 'image', file: '/none.png' } }
+export async function loose(): Promise<Record<string, unknown>> { return { x: 1 } }${more}`
+  const { app, dir, data } = await start({ [S]: code(), 'plugins/b/server.ts': "import { call, offer } from 'liquid'\nexport const raw = () => call('a.wrong')\nexport function start() { offer('late', { output: { type: 'object', properties: { n: { type: 'number' } } }, readOnly: true }, () => ({ n: 1 })) }" })
+  const a = agent(dir, data)
+  await a.hello()
+  const tools = Object.fromEntries((await a.ask(2, 'tools/list')).tools.map((t: any) => [t.name, t]))
+  const note = { type: 'object', properties: { title: { type: 'string' }, size: { type: 'number', description: 'In characters.' }, due: { anyOf: [{ type: 'string' }, { type: 'null' }] } }, required: ['title', 'size'] }
+  expect(tools.all).toEqual({ name: 'all', description: 'Every note.', inputSchema: { type: 'object', properties: { due: { type: 'string' } } }, outputSchema: { type: 'object', properties: { notes: { type: 'array', items: note } }, required: ['notes'] }, annotations: { readOnlyHint: true }, _meta: { 'liquid/tool': 'a.all' } })
+  expect([tools.one.description, tools.one.outputSchema, tools.one.annotations]).toEqual(['One note.', note, { readOnlyHint: true }])
+  expect(tools.wrong.annotations).toBeUndefined()
+  expect(tools.either.outputSchema.anyOf).toHaveLength(2)
+  expect(tools.late).toMatchObject({ outputSchema: { type: 'object' }, annotations: { readOnlyHint: true } })
+  for (const n of ['list', 'shot', 'loose', 'raw']) expect(tools[n].outputSchema).toBeUndefined()
+
+  const tool = (id: number, name: string) => a.ask(id, 'tools/call', { name, arguments: {} })
+  expect(await tool(3, 'all')).toEqual({ content: [{ type: 'text', text: '{"notes":[{"title":"milk","size":4,"due":null}]}' }], structuredContent: { notes: [{ title: 'milk', size: 4, due: null }] }, isError: false })
+  expect((await tool(4, 'either')).structuredContent).toEqual({ b: 1 })
+  expect(await tool(5, 'list')).toEqual({ content: [{ type: 'text', text: '["x"]' }], isError: false })
+  const bad = await tool(6, 'wrong')
+  expect(bad.isError).toBe(true)
+  expect(bad.structuredContent).toBeUndefined()
+  expect(bad.content[0].text).toBe('wrong did its work, but what it gave is not what its output type says: size is missing. It gave: {"title":"milk"}')
+  expect(await app.call('b.raw', {}, 'x')).toEqual({ title: 'milk' })      // another plugin gets it as it is
+
+  // Some agents show only the structured part, so what is new is there too.
+  write(dir, { [S]: code('\nexport const more = () => 1') })
+  await app.load(dir, 'me', 'one more')
+  await until(() => a.got.some((m) => m.method === 'notifications/tools/list_changed'))
+  const news = await tool(7, 'one')
+  expect(news.structuredContent).toEqual({ title: 'milk', size: 4, _news: expect.stringContaining('a.more is new') })
+  expect(news.content[1].text).toBe(`[${news.structuredContent._news}]`)
+  expect((await tool(8, 'one')).structuredContent).toEqual({ title: 'milk', size: 4 })
+})
+
 test('an agent sees pictures, progress, and can stop a call', async () => {
   const { app, dir, data } = await start({ [S]: slow, 'plugins/b/server.ts': `export const shot = () => ({ type: 'image', file: '${TMP}/liquid-shot-${process.pid}.png' })\nexport const pair = () => [{ type: 'text', text: 'one' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }]` })
   const file = `${TMP}/liquid-shot-${process.pid}.png`

@@ -5,7 +5,7 @@
 #   curl -fsSL https://github.com/orkestrate-dot-space/liquid/releases/latest/download/install.sh | sh -s -- ann/notes
 #
 # Environment variables:
-#   LIQUID_VERSION=v0.3.0   installs that version instead of the newest
+#   LIQUID_VERSION=v0.4.0   installs that version instead of the newest
 #   LIQUID_BIN=/some/bin    puts liquid there instead of ~/.local/bin
 #   LIQUID_NO_PATH=1        leaves your shell's settings alone
 set -eu

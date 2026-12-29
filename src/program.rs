@@ -347,6 +347,7 @@ impl Program {
 /// A tool as its plugin tells of it, with what Liquid needs of that.
 pub fn tool(t: &Value) -> Value {
     let mut v = json!({ "name": text(&t["name"]), "description": t["description"].as_str().unwrap_or(""), "input": if t["input"].is_object() { t["input"].clone() } else { json!({ "type": "object", "properties": {} }) } });
+    if t["output"].is_object() { v["output"] = t["output"].clone() }
     if t["readOnly"] == true { v["readOnly"] = true.into() }
     if t["internal"] == true { v["internal"] = true.into() }
     v

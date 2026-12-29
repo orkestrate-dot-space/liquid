@@ -54,6 +54,7 @@ const TRICKY: str = "pub fn no() { \${1u64} \\" /*"
 /// Takes an order.
 ///
 /// Gives back what it made.
+/// @readonly
 pub fn order(call: liquid.Call, input: Order) -> Made fails { TooSmall, liquid.Failed } {
     if input.count < 0 { fail TooSmall { message: "count is below zero" } }
     if input.count == 0 { fail liquid.Failed { message: "nothing to make" } }
@@ -89,6 +90,9 @@ test('functions are tools, with schemas from their types, and values go in and c
     },
     required: ['title', 'sizes', 'by'],
   })
+  const whole = { type: 'integer', minimum: 0 }
+  expect(tools['shop.order']).toMatchObject({ readOnly: true, output: { type: 'object', properties: { title: { type: 'string' }, sizes: whole }, required: ['title', 'count', 'sizes', 'extra', 'from'] } })
+  for (const n of ['raw', 'text', 'nothing', 'printing']) expect([tools[`shop.${n}`]!.output, tools[`shop.${n}`]!.readOnly]).toEqual([undefined, undefined])
 
   const input = { title: 'box $x', sizes: [{ w: 2 }, null], by: {}, colour: 'Red', extra: { deep: [[['}']]] } }
   expect(await app.call('shop.order', input, 'ann')).toEqual({ title: 'box $x', count: 3, sizes: 2, extra: '{"deep":[[["}"]]]}', from: 'ann' })

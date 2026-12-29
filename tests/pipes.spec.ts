@@ -20,6 +20,7 @@ for line in sys.stdin:
     if k == "bad": send({"id": m["id"], "error": {"code": 1, "message": "no"}})
     if k == "back": send({"id": 77, "method": "ping"}); send({"id": 78, "method": "roots/list"}); got = [json.loads(sys.stdin.readline()) for _ in range(2)]; send({"id": m["id"], "result": got})
     if k == "note": noted = m["params"]
+    if k == "stop": noted = m["params"]
     if k == "noted": send({"id": m["id"], "result": noted})
     if k == "hello": time.sleep(0.6); greeted = globals().get("greeted", 0) + 1; send({"id": m["id"], "result": {"hello": m["params"]["to"]}})
     if k == "greetings": send({"id": m["id"], "result": greeted})
@@ -57,12 +58,13 @@ for (const language of ['typescript', 'blood']) test(`${language}: what pipes ho
 
   expect(await ask('echo')).toEqual({ gone: { sent: false, why: 's is not running' } })
   await expect(pipes('open', { name: 'x', command: ['/no/such/program'], cwd: dir })).rejects.toThrow('could not be started')
-  const how = { name: 's', command: ['env', 'WHO=me', 'python3', join(dir, 'server.py')], cwd: dir }
+  const how = { name: 's', command: ['python3', join(dir, 'server.py')], cwd: dir, env: { WHO: 'me-and-nobody-else' } }
   const both = await Promise.all([pipes('open', how), pipes('open', how)])
   expect(both.map((b) => b.fresh).sort()).toEqual([false, true])
   const { pid } = both[0]
   expect(both[1].pid).toBe(pid)
-  expect((await ask('env')).result).toBe('me')
+  expect((await ask('env')).result).toBe('me-and-nobody-else')
+  expect(Bun.spawnSync(['ps', '-A', '-o', 'args=']).stdout.toString()).not.toContain('me-and-nobody-else')
   const big = { text: 'é"\\\n'.repeat(100_000), n: [1, null, { deep: true }] }
   expect((await ask('echo', big)).result).toEqual(big)
   const many = await Promise.all(Array.from({ length: 60 }, (_, i) => ask('echo', { i })))
@@ -75,6 +77,18 @@ for (const language of ['typescript', 'blood']) test(`${language}: what pipes ho
   const late = (await ask('slow', { s: 3 }, 1)).late
   expect(late.why).toStartWith('no answer within 1 s')
   expect(late.id).toBeGreaterThan(0)
+
+  // Whoever stops waiting, or has waited long enough, can have the process told.
+  const long = { name: 's', method: 'slow', params: { s: 5 }, cancel: 'stop' }
+  const given = (await pipes('ask', { ...long, seconds: 1 })).late
+  expect((await ask('noted')).result).toEqual({ requestId: given.id, reason: expect.stringContaining('no answer within 1 s') })
+  const left = app.begin('pipes.ask', long)
+  left.answer.catch(() => {})
+  await Bun.sleep(300)
+  await left.stop()
+  await until(async () => (await ask('noted')).result.reason === 'the caller stopped waiting')
+  expect((await ask('noted')).result.requestId).toBeGreaterThan(given.id)
+  expect((await pipes('ask', { name: 's', method: 'slow', params: { s: 1 } })).result).toBe('slept')
 
   // The plugin that uses it changes while a call waits for the process.
   const waiting = app.call('a.wait', {}, 'x')
@@ -144,10 +158,13 @@ for (const language of ['typescript', 'blood']) test(`${language}: what pipes ho
     for (const r of settled) expect((r as PromiseRejectedResult).reason.message).toContain('told to die')
   }
   expect((await pipes('running')).map((p: any) => p.name)).toEqual(['s'])
-  // There is room for 32.
-  const filled = await Promise.allSettled(Array.from({ length: 32 }, (_, i) => pipes('open', { ...how, name: `f${i}` })))
-  const full = filled.filter((r) => r.status === 'rejected')
-  expect(full.map((r: any) => r.reason.message)).toEqual([expect.stringContaining('there is room for 32 processes')])
+  // There is no limit to how many there can be.
+  const filled = await Promise.all(Array.from({ length: 60 }, (_, i) => pipes('open', { ...how, name: `f${i}` })))
+  expect(new Set(filled.map((f) => f.pid)).size).toBe(60)
+  const answers = await Promise.all(filled.map((_, i) => pipes('ask', { name: `f${i}`, method: 'echo', params: { i }, seconds: 9 })))
+  expect(answers.map((a) => a.result.i)).toEqual(filled.map((_, i) => i))
+  await Promise.all(filled.map((_, i) => pipes('close', { name: `f${i}` })))
+  expect((await pipes('running')).map((p: any) => p.name)).toEqual(['s'])
 })
 
 test('liquid add says what there is, and what is not there', () => {
