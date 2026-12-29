@@ -45,6 +45,12 @@ export async function runner(dir: string): Promise<number> {
     : await Bun.$`pgrep -f -- ${'--stay ' + dir}`.text()
   return Number(found.trim().split(/\s+/)[0])
 }
+/** Whether a program still runs. One that has ended, and whose parent has not noticed, does not. */
+export function alive(pid: unknown): boolean {
+  if (WINDOWS) try { return process.kill(Number(pid), 0) } catch { return false }
+  const stat = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString().trim()
+  return stat.length > 0 && !stat.startsWith('Z')
+}
 /** Windows holds a folder until the last program that worked in it is gone. */
 export async function drop(dir: string): Promise<void> {
   for (let i = 0; ; i++) try { return rmSync(dir, { recursive: true, force: true }) } catch (e) { if (!WINDOWS || i > 100) throw e; await Bun.sleep(100) }

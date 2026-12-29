@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 const KEEP_JOBS_MS: u64 = 7 * 24 * 3_600_000;
-const KEEP_SNAPSHOTS: i64 = 50;
+pub const KEEP_SNAPSHOTS: i64 = 50;
+/// All that was saved when a version was left: each state with its entries.
+pub type Snapshot = BTreeMap<String, Vec<(String, Value, i64)>>;
 
 #[derive(Clone)]
 pub struct Version { pub n: i64, pub commit: String, pub who: String, pub why: String, pub at: String, /** The hash of each program. */ pub programs: Map<String, Value> }
@@ -15,7 +17,12 @@ impl Version {
 pub struct Job { pub key: String, pub target: String, pub input: Value, pub sender: String, pub status: String, pub value: Value, pub tries: i64, pub at: u64 }
 pub struct Move { pub name: String, pub version: i64, pub entries: Vec<(String, Value)> }
 
-pub struct Store { db: Connection }
+type Entry = (String, Value, i64);
+/// What a state held before a change that is going in, and whether `entries` are all of it. An entry without a value was not there.
+#[derive(Default)]
+pub struct Before { pub all: bool, pub entries: Vec<(String, Option<Value>)> }
+
+pub struct Store { db: Connection, /** A change is going in, and `before` says how to take it back. */ trying: bool, /** Something was in `before` that should not be left in the file. */ traces: bool }
 
 /// Part of a state: keys between two (both included), and at most so many, from the start or from the end.
 #[derive(Default)]
@@ -55,6 +62,8 @@ impl Store {
             create table if not exists jobs (key text primary key, target text, input text, sender text, status text, value text, tries integer, at integer);
             create table if not exists steps (job text, name text, value text, primary key (job, name));
             create table if not exists folders (path text primary key, hash text, conflicts text);
+            create table if not exists before (name text, key text, value text, rev integer, primary key (name, key));
+            create table if not exists before_shapes (name text primary key, version integer, whole integer);
             create table if not exists keeper (one integer primary key, plugin text, home text, source text);
             create table if not exists searched (name text primary key);
             create virtual table if not exists words using fts5(body, content='', contentless_delete=1, tokenize='porter unicode61');
@@ -66,7 +75,8 @@ impl Store {
         let old = now().saturating_sub(KEEP_JOBS_MS) as i64;
         db.execute("delete from steps where job in (select key from jobs where status != 'running' and at < ?)", [old]).map_err(say)?;
         db.execute("delete from jobs where status != 'running' and at < ?", [old]).map_err(say)?;
-        Ok(Store { db })
+        let trying = db.query_row("select exists (select 1 from before) or exists (select 1 from before_shapes)", [], |r| r.get(0)).map_err(say)?;
+        Ok(Store { db, trying, traces: trying })
     }
 
     /// Copies the store of an app that may be running, for a copy of the app in the folder `to`. `was` is the app's own folder,
@@ -97,8 +107,76 @@ impl Store {
         let r = q.query_map([], |r| Ok(Version { n: r.get(0)?, commit: r.get(1)?, who: r.get(2)?, why: r.get(3)?, at: r.get(4)?, programs: json_of(r.get(5)?).as_object().cloned().unwrap_or_default() })).map_err(say)?;
         r.collect::<Result<_, _>>().map_err(say)
     }
-    pub fn add_version(&self, v: &Version) -> Res {
-        self.db.execute("insert into versions values (?, ?, ?, ?, ?, ?)", params![v.n, v.commit, v.who, v.why, v.at, Value::from(v.programs.clone()).to_string()]).map(|_| ()).map_err(say)
+    /// A change is in, as this version if it makes one. From here on it is not taken back when Liquid starts again.
+    pub fn went_in(&mut self, v: Option<&Version>) -> Res {
+        if v.is_none() && !self.trying { return Ok(()) }
+        let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
+        if let Some(v) = v { t.execute("insert into versions values (?, ?, ?, ?, ?, ?)", params![v.n, v.commit, v.who, v.why, v.at, Value::from(v.programs.clone()).to_string()]).map_err(say)?; }
+        t.execute_batch("delete from before; delete from before_shapes;").map_err(say)?;
+        t.commit().map_err(say)?;
+        self.trying = false;
+        Ok(())
+    }
+
+    // ---- how saved data was before a change that is going in. It is in the file before anything is changed, so that it is also there
+    // ---- when Liquid is killed meanwhile
+    pub fn trying(&self) -> bool { self.trying }
+    fn note_shape(t: &Connection, name: &str, all: bool) -> Res {
+        t.execute("insert or ignore into before_shapes values (?, ?, ?)", params![name, shape_of(t, name)?, all]).map(|_| ()).map_err(say)
+    }
+    /// Notes the shape of a state, and with `entries` all that it has.
+    pub fn note_all(&mut self, name: &str, entries: Option<&[Entry]>) -> Res {
+        let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
+        Self::note_shape(&t, name, entries.is_some())?;
+        for (key, value, rev) in entries.into_iter().flatten() { t.execute("insert or ignore into before values (?, ?, ?, ?)", params![name, key, value.to_string(), rev]).map_err(say)?; }
+        t.commit().map_err(say)?;
+        (self.trying, self.traces) = (true, true);
+        Ok(())
+    }
+    /// Notes one entry, as `read` gives it.
+    pub fn note(&mut self, name: &str, key: &str, was: &Value) -> Res {
+        let value = (!was.is_null()).then(|| was["value"].to_string());
+        self.db.execute("insert or ignore into before values (?, ?, ?, ?)", params![name, key, value, was["rev"].as_i64().unwrap_or(0)]).map_err(say)?;
+        (self.trying, self.traces) = (true, true);
+        Ok(())
+    }
+    /// What runs has saved this meanwhile, so this is what it goes back to.
+    pub fn renew(&self, name: &str, key: &str, value: Option<&Value>) -> Res {
+        if !self.trying { return Ok(()) }
+        Self::renew_in(&self.db, name, key, value)
+    }
+    fn renew_in(db: &Connection, name: &str, key: &str, value: Option<&Value>) -> Res {
+        db.execute("insert or replace into before select ?1, ?2, ?3, 0 where exists (select 1 from before where name = ?1 and key = ?2) or exists (select 1 from before_shapes where name = ?1 and whole)",
+            params![name, key, value.map(Value::to_string)]).map(|_| ()).map_err(say)
+    }
+    pub fn before(&self) -> Res<BTreeMap<String, Before>> {
+        let mut all: BTreeMap<String, Before> = BTreeMap::new();
+        let mut q = self.db.prepare("select name, whole from before_shapes").map_err(say)?;
+        for r in q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(say)? { let (name, whole) = r.map_err(say)?; all.insert(name, Before { all: whole, entries: vec![] }); }
+        let mut q = self.db.prepare("select name, key, value from before order by name, key").map_err(say)?;
+        for r in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?))).map_err(say)? {
+            let (name, key, value) = r.map_err(say)?;
+            all.entry(name).or_default().entries.push((key, value.map(|v| json_of(Some(v)))));
+        }
+        Ok(all)
+    }
+    /// Takes the change back. With `there`, a plugin keeps the entries and has put them back already.
+    pub fn take_back(&mut self, there: bool) -> Res {
+        let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
+        if !there {
+            // Each gets a revision it never had, so that nobody takes it for what the change saved.
+            t.execute_batch("
+                update before set rev = max(rev, coalesce((select s.rev from state s where s.name = before.name and s.key = before.key), 0)) + 1;
+                delete from state where name in (select name from before_shapes where whole) or exists (select 1 from before b where b.name = state.name and b.key = state.key);
+                insert into state select name, key, value, rev from before where value is not null;").map_err(say)?;
+        }
+        // What runs may have begun a state meanwhile, and that is in the first shape.
+        t.execute("insert or replace into shapes select name, coalesce(version, 1) from before_shapes where version is not null or (? and not whole)", [there]).map_err(say)?;
+        t.execute("delete from shapes where name in (select name from before_shapes where version is null and not (? and not whole))", [there]).map_err(say)?;
+        t.execute_batch("delete from before; delete from before_shapes;").map_err(say)?;
+        t.commit().map_err(say)?;
+        self.trying = false;
+        Ok(())
     }
     // ---- the folders people and agents edit, each with the version it started from
     pub fn folder(&self, path: &str) -> Res<Option<(String, Vec<String>)>> {
@@ -163,27 +241,36 @@ impl Store {
         let r = q.query_map([], |r| r.get(0)).map_err(say)?;
         r.collect::<Result<_, _>>().map_err(say)
     }
-    /// Writes a value, or removes it when there is none. With `rev`, only if it is still at that revision (0: absent).
-    pub fn write(&mut self, name: &str, key: &str, value: Option<&Value>, rev: Option<i64>) -> Res<bool> {
+    /// Writes a value, or removes it when there is none. With `rev`, only if it is still at that revision (0: absent). `trial`: a new
+    /// version that may not go in does it.
+    pub fn write(&mut self, name: &str, key: &str, value: Option<&Value>, rev: Option<i64>, trial: bool) -> Res<bool> {
+        let trying = self.trying;
         let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
         let now: i64 = t.query_row("select rev from state where name = ? and key = ?", [name, key], |r| r.get(0)).optional().map_err(say)?.unwrap_or(0);
         if rev.is_some_and(|r| r != now) { return Ok(false) }
+        if trial {
+            t.execute("insert or ignore into before select ?1, ?2, (select value from state where name = ?1 and key = ?2), ?3", params![name, key, now]).map_err(say)?;
+        } else if trying { Self::renew_in(&t, name, key, value)? }
         match value {
             None => t.execute("delete from state where name = ? and key = ?", [name, key]),
             Some(v) => t.execute("insert or replace into state values (?, ?, ?, ?)", params![name, key, v.to_string(), now + 1]),
         }.map_err(say)?;
         t.commit().map_err(say)?;
+        if trial { (self.trying, self.traces) = (true, true) }
         Ok(true)
     }
     pub fn shape(&self, name: &str) -> Res<Option<i64>> {
         shape_of(&self.db, name)
     }
-    /// Moves states to other shapes in one step, after saving how they were under version `n` of the app.
-    pub fn reshape(&mut self, n: i64, moves: &[Move]) -> Res {
+    /// Moves states to other shapes in one step, after saving how they were under version `n` of the app. What runs may go on writing
+    /// to those that `goes_on` names, and that is kept when the change does not go in.
+    pub fn reshape(&mut self, n: i64, moves: &[Move], goes_on: impl Fn(&Move) -> bool) -> Res {
         if moves.is_empty() { return Ok(()) }
         let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
         for m in moves {
             let was = shape_of(&t, &m.name)?;
+            Self::note_shape(&t, &m.name, !goes_on(m))?;
+            if !goes_on(m) { t.execute("insert or ignore into before select name, key, value, rev from state where name = ?", [&m.name]).map_err(say)?; }
             if let Some(was) = was {
                 t.execute("delete from saved where n = ? and name = ?", params![n, m.name]).map_err(say)?;
                 t.execute("insert into saved select ?, name, ?, key, value from state where name = ?", params![n, was, m.name]).map_err(say)?;
@@ -194,23 +281,9 @@ impl Store {
             for (key, value) in &m.entries { t.execute("insert into state values (?, ?, ?, 1)", params![m.name, key, value.to_string()]).map_err(say)?; }
             t.execute("insert or replace into shapes values (?, ?)", params![m.name, m.version]).map_err(say)?;
         }
-        t.commit().map_err(say)
-    }
-    /// Puts states back as they were before a `reshape`: each with its shape, if it had one, and
-    /// its entries, unless the running version may have written there meanwhile.
-    pub fn put_back(&mut self, states: &[(String, Option<i64>, Option<Vec<(String, Value, i64)>>)]) -> Res {
-        let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
-        for (name, shape, entries) in states {
-            if let Some(entries) = entries {
-                t.execute("delete from state where name = ?", [name]).map_err(say)?;
-                for (key, value, rev) in entries { t.execute("insert into state values (?, ?, ?, ?)", params![name, key, value.to_string(), rev]).map_err(say)?; }
-            }
-            match shape {
-                Some(v) => t.execute("insert or replace into shapes values (?, ?)", params![name, v]),
-                None => t.execute("delete from shapes where name = ?", [name]),
-            }.map_err(say)?;
-        }
-        t.commit().map_err(say)
+        t.commit().map_err(say)?;
+        (self.trying, self.traces) = (true, true);
+        Ok(())
     }
     /// The newest saved copy of a state in the given shape, and the version it was saved after.
     pub fn saved_copy(&self, name: &str, version: i64) -> Res<Option<(i64, Vec<(String, Value)>)>> {
@@ -222,45 +295,42 @@ impl Store {
     }
 
     // ---- per-version state snapshots (protects against silent schema changes without a bumped state version)
-    /// Snapshots all SQLite state right before leaving version `n`. Bounded to the newest `KEEP_SNAPSHOTS` versions.
+    /// Snapshots all SQLite state right before leaving version `n`.
     pub fn snapshot_sqlite(&mut self, n: i64) -> Res {
-        if n <= 0 { return Ok(()) }
         let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
         t.execute("delete from snapshots where n = ?", [n]).map_err(say)?;
         t.execute("insert into snapshots values (?, '__snapshot__', null, null, 0)", [n]).map_err(say)?;
         t.execute("insert into snapshots select ?, name, key, value, rev from state", [n]).map_err(say)?;
-        if n > KEEP_SNAPSHOTS {
-            t.execute("delete from snapshots where n <= ?", [n - KEEP_SNAPSHOTS]).map_err(say)?;
-        }
         t.commit().map_err(say)
     }
-    /// Snapshots state entries collected from an external storage plugin before leaving version `n`.
-    pub fn snapshot_state(&mut self, n: i64, states: &[(String, Vec<(String, Value, i64)>)]) -> Res {
-        if n <= 0 { return Ok(()) }
+    /// Keeps a snapshot that was somewhere else, or with `None` only notes that the plugin that keeps the state has it.
+    pub fn set_snapshot(&mut self, n: i64, states: Option<&Snapshot>) -> Res {
         let t = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(say)?;
         t.execute("delete from snapshots where n = ?", [n]).map_err(say)?;
         t.execute("insert into snapshots values (?, '__snapshot__', null, null, 0)", [n]).map_err(say)?;
-        for (name, entries) in states {
-            for (key, value, rev) in entries {
-                t.execute("insert into snapshots values (?, ?, ?, ?, ?)", params![n, name, key, value.to_string(), rev]).map_err(say)?;
-            }
-        }
-        if n > KEEP_SNAPSHOTS {
-            t.execute("delete from snapshots where n <= ?", [n - KEEP_SNAPSHOTS]).map_err(say)?;
+        for (name, entries) in states.into_iter().flatten() {
+            for (key, value, rev) in entries { t.execute("insert into snapshots values (?, ?, ?, ?, ?)", params![n, name, key, value.to_string(), rev]).map_err(say)?; }
         }
         t.commit().map_err(say)
     }
+    /// The versions that have a snapshot.
+    pub fn snapshots(&self) -> Res<Vec<i64>> {
+        let mut q = self.db.prepare("select distinct n from snapshots order by n").map_err(say)?;
+        let r = q.query_map([], |r| r.get(0)).map_err(say)?;
+        r.collect::<Result<_, _>>().map_err(say)
+    }
+    pub fn drop_snapshot(&self, n: i64) -> Res { self.db.execute("delete from snapshots where n = ?", [n]).map(|_| ()).map_err(say) }
     /// Whether a snapshot exists for version `n`.
     pub fn has_snapshot(&self, n: i64) -> Res<bool> {
         self.db.query_row("select exists(select 1 from snapshots where n = ?)", [n], |r| r.get(0)).map_err(say)
     }
     /// Loads all entries saved in the snapshot for version `n`, grouped by state name.
     /// Returns `None` if no snapshot was recorded for `n`.
-    pub fn load_snapshot(&self, n: i64) -> Res<Option<BTreeMap<String, Vec<(String, Value, i64)>>>> {
+    pub fn load_snapshot(&self, n: i64) -> Res<Option<Snapshot>> {
         if !self.has_snapshot(n)? { return Ok(None) }
         let mut q = self.db.prepare("select name, key, value, rev from snapshots where n = ? and name != '__snapshot__' and key is not null order by name, key").map_err(say)?;
         let r = q.query_map([n], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, json_of(r.get(2)?), r.get::<_, i64>(3)?))).map_err(say)?;
-        let mut out: BTreeMap<String, Vec<(String, Value, i64)>> = BTreeMap::new();
+        let mut out = Snapshot::new();
         for row in r {
             let (name, key, value, rev) = row.map_err(say)?;
             out.entry(name).or_default().push((key, value, rev));
@@ -297,11 +367,13 @@ impl Store {
         }.map(|_| ()).map_err(say)
     }
     /// Forgets what the plugins saved, when that is kept elsewhere. Nothing of it can be read in the file afterwards.
-    pub fn let_go(&self) -> Res {
-        let some: bool = self.db.query_row("select exists (select 1 from state) or exists (select 1 from snapshots)", [], |r| r.get(0)).map_err(say)?;
+    pub fn let_go(&mut self) -> Res {
+        let some: bool = self.traces || self.db.query_row("select exists (select 1 from state) or exists (select 1 from snapshots where key is not null)", [], |r| r.get(0)).map_err(say)?;
         if !some { return Ok(()) }
-        self.db.execute_batch("begin immediate; delete from searched; insert into words (words) values ('delete-all'); delete from state; delete from snapshots; commit; vacuum;").map_err(say)?;
-        self.db.query_row("pragma wal_checkpoint(truncate)", [], |_| Ok(())).map_err(say)
+        self.db.execute_batch("begin immediate; delete from searched; insert into words (words) values ('delete-all'); delete from state; delete from snapshots where key is not null; commit; vacuum;").map_err(say)?;
+        self.db.query_row("pragma wal_checkpoint(truncate)", [], |_| Ok(())).map_err(say)?;
+        self.traces = false;
+        Ok(())
     }
     /// A state that holds something has a shape, also when what it holds is elsewhere.
     pub fn begins(&self, name: &str) -> Res { self.db.execute("insert or ignore into shapes values (?, 1)", [name]).map(|_| ()).map_err(say) }

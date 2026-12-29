@@ -1,7 +1,7 @@
 import { afterEach, expect, test, setDefaultTimeout } from 'bun:test'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { App, clean, reopen, SLOW, start, TMP, until, WINDOWS, write } from './helpers.ts'
+import { alive, App, clean, reopen, SLOW, start, TMP, until, WINDOWS, write } from './helpers.ts'
 
 setDefaultTimeout(30_000 * SLOW)      // other suites may keep the machine busy
 afterEach(clean)
@@ -358,11 +358,6 @@ export const is = () => ready
 export const pid = () => child
 export const crash = () => process.exit(1)`)
   const { app, dir } = await start(code(1))
-  const alive = (pid: unknown) => {
-    if (WINDOWS) try { return process.kill(Number(pid), 0) } catch { return false }
-    const stat = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]).stdout.toString().trim()
-    return stat.length > 0 && !stat.startsWith('Z')
-  }
   expect(await app.call('a.is', {}, 'x')).toBe('ready 1')
   const one = await app.call('a.pid', {}, 'x')
   await Bun.sleep(300)

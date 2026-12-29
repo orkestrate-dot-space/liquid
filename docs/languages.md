@@ -74,13 +74,13 @@ Each message is one UTF-8 JSON-RPC 2.0 object (`"jsonrpc": "2.0"`) on a line of 
 | `lifecycle/activate` | req | `{ replaces: bool }` | `{}` (sent after `initialize`; plugins with async setup answer once ready) |
 | `shutdown` | req | `{}` | `{}` (host then closes stdin; 5s grace then group kill) |
 | `state/migrate` | req | `{ state, fromVersion, key, value }` | `{ value }` or `{ drop: true }` |
-| `tools/call` | req | `{ name, arguments, _meta?: { from?, progressToken? } }` | `{ value }` (`before`/`after`/`on` hooks are also called via `tools/call`) |
+| `tools/call` | req | `{ name, arguments, _meta?: { from?, instanceId?, progressToken? } }` | `{ value }` (`instanceId` is the running program that made the call, if a plugin did, as in `liquid.plugin.ended`; `before`/`after`/`on` hooks are also called via `tools/call`) |
 | `notifications/cancelled` | notif | `{ requestId, reason? }` | — |
 | `notifications/progress` | notif | `{ progressToken, value }` | — |
 
 A `Tool` object has `{ name: "plugin.tool", description?: "", input?: { JSON Schema }, readOnly?: bool, internal?: bool }`. Tools marked `"internal": true` are hidden from agent-facing `tools/list` but remain callable via plugin-to-plugin `tools/call`.
 
-Liquid checks the input of a call against the tool's `input` schema first. It looks at `type`, `enum`, `properties`, `required`, `additionalProperties`, `items`, `anyOf`, and `oneOf`. On mismatch it returns `-32602` with `data: { tool, missingFields?, unknownFields?, expectedSchema? }`.
+Liquid checks the input of a call against the tool's `input` schema first, and again when a `before` plugin has changed it. It looks at `type`, `enum`, `properties`, `required`, `additionalProperties`, `items`, `anyOf`, and `oneOf`. On mismatch it returns `-32602` with `data: { tool, missingFields?, unknownFields?, expectedSchema? }`.
 
 ### Plugin → Host
 
@@ -101,7 +101,7 @@ Liquid checks the input of a call against the tool's `input` schema first. It lo
 | `state/search` | req | `{ state, text, limit? }` | `{ value: [{ key, value, rev }] }` |
 | `job/step` | req | `{ name, _meta?: { parentId? } }` | `{ value: { done, value?, moved? } }` |
 | `job/complete` | req | `{ name, value, _meta?: { parentId? } }` | `{ value: null }` |
-| `tools/list` | req | `{}` | `{ tools: [...] }` (excludes `internal: true`) |
+| `tools/list` | req | `{ all?: bool }` | `{ tools: [...] }`, as agents see them. With `all: true`, also the tools that `"mcp"` in `liquid.json` hides, each by its full name, `plugin.tool`. Internal tools, `on`, and those of role plugins are never listed |
 | `host/about` | req | `{ from?, _meta?: { parentId? } }` | `{ value: string }` |
 | `host/inspect` | req | `{}` | `{ programs, calls, contributions }` |
 | `notifications/message` | notif | `{ text }` | — |
@@ -112,20 +112,17 @@ A tool can answer with a picture for agents: `{"type":"image","file":"/path/shot
 
 ### Error Codes
 
-Standard JSON-RPC 2.0 errors:
-- `-32700` Parse error
-- `-32600` Invalid Request
-- `-32601` Method or Tool Not Found
-- `-32602` Invalid Params (includes structured `data: { tool, missingFields?, unknownFields?, expectedSchema? }`)
-- `-32603` Internal error
+- `-32601`: the tool or method is not there.
+- `-32602`: the input does not fit. For a tool, with `data: { tool, missingFields?, unknownFields?, expectedSchema? }`, also when a `before` plugin made it wrong.
+- `-32603`: anything else.
+- `-32001`: stopped.
+- `-32003`: the plugin that has the tool is down, or ended during the call.
+- `-32005`: not active yet.
+- `-32006`: a plugin that joined in refused, for `before` hooks and `hooks/emit`.
 
-Liquid errors:
-- `-32001` Cancelled
-- `-32002` CallMoved (a newer version continues this step)
-- `-32003` PluginUnavailable
-- `-32004` VersionMismatch
-- `-32005` NotActive
-- `-32006` HookRejected
+A step that moved to a newer version is an answer (`moved: true`), so `-32002` is not sent. `-32004` is only something a plugin may answer to `initialize`. Liquid sends a plugin no `-32700` or `-32600`.
+
+An error that a plugin answers with reaches the caller with its own code, message and data, also when other plugins join in on the tool.
 
 ## Reference kits
 

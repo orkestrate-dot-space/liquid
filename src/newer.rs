@@ -8,7 +8,8 @@ const DAY_MS: u64 = 24 * 3_600_000;
 
 pub struct Newer {
     file: PathBuf,
-    /// `at`: when it was last looked up. `heads`: the newest commit of each link. `told`: the one that was last told of.
+    /// `at`: when it was last looked up. `seen`: what each link and commit was compared with then. `heads`: for each link, what
+    /// is newer, or the commit that is here when nothing is. `told`: the one that was last told of.
     all: Mutex<Value>,
 }
 
@@ -35,11 +36,15 @@ impl Newer {
             // In short sleeps, because a computer that is asleep does not count them.
             thread::sleep(Duration::from_millis(every.min(600_000)));
             if now() < lock(&me.all)["at"].as_u64().unwrap_or(0).saturating_add(every) { continue }
-            let mut links: Vec<String> = app.came_from().into_iter().map(|c| c.1).collect();
-            links.sort();
-            links.dedup();
-            let heads: Vec<_> = links.into_iter().filter_map(|l| Some((head(&l)?, l))).collect();
-            me.change(|a| { a["at"] = now().into(); for (h, l) in heads { a["heads"][l] = h.into() } });
+            let mut found = vec![];
+            for (_, link, commit) in app.came_from() {
+                let Some(refs) = refs(&link) else { continue };
+                let what = crate::util::sha(format!("{commit} {refs}").as_bytes());
+                // Only what has changed there has to be fetched and compared.
+                if lock(&me.all)["seen"][&link] == what.as_str() { continue }
+                if let Some(newer) = newer_than(&link, &commit) { found.push((link, what, newer.unwrap_or(commit))) }
+            }
+            me.change(|a| { a["at"] = now().into(); for (l, what, h) in found { a["heads"][&l] = h.into(); a["seen"][&l] = what.into() } });
         });
     }
     /// An update went in, from this link and commit.
@@ -54,10 +59,19 @@ impl Newer {
     }
 }
 
-/// The newest commit behind a link, or nothing when that cannot be told now.
-fn head(link: &str) -> Option<String> {
+/// The newest commit behind a link and all its tags, or nothing when that cannot be told now.
+fn refs(link: &str) -> Option<String> {
     let base = crate::commands::split_subpath(link).0;
-    remote(&["--", base, "HEAD"], 30)?.split_whitespace().next().filter(|h| h.len() >= 40).map(String::from)
+    remote(&["ls-remote", "--", base, "HEAD", "refs/tags/*"], 30).filter(|r| r.split_whitespace().next().is_some_and(|h| h.len() >= 40))
+}
+/// The commit that an update would bring to what was made from this one, if any. Nothing at all when that cannot be told now.
+fn newer_than(link: &str, commit: &str) -> Option<Option<String>> {
+    let (base, sub) = crate::commands::split_subpath(link);
+    let to = std::env::temp_dir().join(format!("liquid-newer-{}-{}", std::process::id(), now()));
+    // Without the files themselves: which commits there are, and what differs, is enough.
+    let got = remote(&["clone", "--quiet", "--bare", "--filter=blob:none", "--", base, &to.display().to_string()], 120).map(|_| crate::commands::brings(&to, sub, commit));
+    let _ = crate::util::clear(&to);
+    got
 }
 
 /// Whether there is a newer Liquid. Only for a person at a terminal who uses `liquid` itself, once a day: who uses an app has nothing to do with it.
@@ -68,7 +82,7 @@ pub fn of_liquid() -> Option<String> {
     if now() < at.saturating_add(DAY_MS) { return None }
     fs::write(&file, now().to_string()).ok()?;
     let link = crate::util::PUBLISHED.split("/releases/").next()?;
-    let v = newest_of(&remote(&["--tags", "--refs", "--", link, "v*"], 3)?, env!("CARGO_PKG_VERSION"))?;
+    let v = newest_of(&remote(&["ls-remote", "--tags", "--refs", "--", link, "v*"], 3)?, env!("CARGO_PKG_VERSION"))?;
     Some(format!("Liquid {v} is available, and you have {}. To update: {}", env!("CARGO_PKG_VERSION"), crate::util::newest()))
 }
 /// The highest released version among Git's tags, when it is higher than the one that is here.
@@ -78,10 +92,10 @@ fn newest_of(tags: &str, here: &str) -> Option<String> {
     (best > numbers(here)?).then(|| best.iter().map(u64::to_string).collect::<Vec<_>>().join("."))
 }
 
-/// What Git says of a repository elsewhere, if it does within that many seconds. It never asks anyone for a password.
+/// What Git says when it is asked about a repository elsewhere, if it does within that many seconds. It never asks anyone for a password.
 fn remote(args: &[&str], wait: u64) -> Option<String> {
     let mut c = Command::new(os::program(Path::new("."), "git"));
-    c.args(["-c", "credential.interactive=false", "-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=20", "ls-remote"]).args(args);
+    c.args(["-c", "credential.interactive=false", "-c", "http.lowSpeedLimit=100", "-c", "http.lowSpeedTime=20"]).args(args);
     c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     if std::env::var_os("GIT_SSH_COMMAND").is_none() { c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10"); }
     os::quiet(&mut c);

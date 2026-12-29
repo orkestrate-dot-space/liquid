@@ -91,8 +91,9 @@ impl History {
     /// Who changed a file last, and why.
     pub fn last_change(&self, commit: &str, file: &str) -> String { self.line(&["log", "-1", "--format=%an: %s", commit, "--", file], None).unwrap_or_default() }
 
-    /// Puts `ours` and `theirs` together, given what both started from. With conflicts, the files hold Git's markers, where `names`
-    /// says of a file what the two sides are.
+    /// Puts `ours` and `theirs` together, given what both started from. With conflicts, the files hold both sides between Git's
+    /// markers, where `names` says of a file what the two are. What is not text stays as `ours` has it, with the other in a file
+    /// beside it, and that file is the one that is named.
     pub fn merge(&self, base: &str, ours: &str, theirs: &str, names: impl Fn(&str) -> (String, String)) -> Res<(String, Vec<String>)> {
         // As two changes made from the same start, whatever came between them in the app's history.
         let as_one = |of: &str, from: &[&str]| -> Res<String> {
@@ -103,7 +104,7 @@ impl History {
         let base = as_one(base, &[])?;
         let (ours, theirs) = (as_one(ours, &[&base])?, as_one(theirs, &[&base])?);
         let (out, code) = self.git(&["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", &ours, &theirs], None, "", &[1, 128, 129])?;
-        let (tree, files) = if code > 1 { self.merge_in_folder(&base, &ours, &theirs)? } else {
+        let (tree, mut files) = if code > 1 { self.merge_in_folder(&base, &ours, &theirs)? } else {
             let mut parts = Self::parts(&out).into_iter();
             let tree = parts.next().ok_or("git merge-tree gave nothing")?;
             let mut files: Vec<String> = if code == 1 { parts.collect() } else { vec![] };
@@ -113,12 +114,15 @@ impl History {
         if files.is_empty() { return Ok((tree, files)) }
         // Git writes the numbers of the two commits there, which say nothing to anyone.
         let tree = self.in_folder(Some(&tree), |f| {
-            for file in &files {
-                let Ok(text) = fs::read_to_string(f.join(file)) else { continue };      // a picture, or gone on one side
+            for file in &mut files {
                 let (mine, other) = names(file);
                 let clean = |s: String| s.replace(['\n', '\r'], " ");
-                let new = text.replace(&format!("<<<<<<< {ours}"), &format!("<<<<<<< {}", clean(mine))).replace(&format!(">>>>>>> {theirs}"), &format!(">>>>>>> {}", clean(other)));
-                if new != text { fs::write(f.join(file), new).map_err(at(&f.join(file)))? }
+                let (mine, other) = (clean(mine), clean(other));
+                if marked(&f.join(&*file)) {
+                    let text = fs::read_to_string(f.join(&*file)).map_err(at(&f.join(&*file)))?;
+                    let new = text.replace(&format!("<<<<<<< {ours}"), &format!("<<<<<<< {mine}")).replace(&format!(">>>>>>> {theirs}"), &format!(">>>>>>> {other}"));
+                    if new != text { fs::write(f.join(&*file), new).map_err(at(&f.join(&*file)))? }
+                } else { *file = beside(f, file, self.blob(&format!("{ours}:{file}"), None)?, self.blob(&format!("{theirs}:{file}"), None)?, &mine, &other)? }
             }
             self.look(f)
         })?;
@@ -168,7 +172,7 @@ impl History {
 
     /// The same with all that Git needs to apply it elsewhere, pictures too.
     pub fn whole_diff(&self, from: &str, to: &str) -> Res<String> { Ok(String::from_utf8_lossy(&self.git(&["diff", "--no-color", "--no-ext-diff", "--full-index", "--binary", from, to], None, "", &[])?.0).into_owned()) }
-    /// A tree with a change from such a file in it. With conflicts, the files hold Git's markers.
+    /// A tree with a change from such a file in it. Conflicts are as in `merge`.
     pub fn patched(&self, tree: &str, patch: &Path) -> Res<(String, Vec<String>)> {
         self.in_folder(Some(tree), |f| {
             // Where this has the file that the change was made to, the two are merged. Otherwise the lines around the change have to be the same.
@@ -177,6 +181,9 @@ impl History {
             files.dedup();
             if r.is_err() && files.is_empty() && self.git(&["apply", "--check", "--reverse", "--", &patch.display().to_string()], Some(f), "", &[]).is_ok() { return Ok((tree.into(), vec![])) }      // it is in here
             if let Err(e) = r && files.is_empty() { return Err(format!("the change does not fit what is here, so nothing was done. Read it, and make the same change by hand.\n{e}")) }
+            for file in &mut files {
+                if !marked(&f.join(&*file)) { *file = beside(f, file, self.blob(&format!(":2:{file}"), Some(f))?, self.blob(&format!(":3:{file}"), Some(f))?, "ours", "theirs")? }
+            }
             self.line(&["add", "-A", "."], Some(f))?;
             Ok((self.line(&["write-tree"], Some(f))?, files))
         })
@@ -190,13 +197,53 @@ impl History {
             Some(File { path: path.into(), id: format!("{} {}", m.next()?, m.nth(1)?) })
         }).collect())
     }
+    fn blob(&self, what: &str, folder: Option<&Path>) -> Res<Option<Vec<u8>>> {
+        let (out, code) = self.git(&["cat-file", "blob", what], folder, "", &[128])?;
+        Ok((code == 0).then_some(out))
+    }
     pub fn text(&self, tree: &str, path: &str) -> Res<Option<String>> {
         let (out, code) = self.git(&["cat-file", "blob", &format!("{tree}:{path}")], None, "", &[128])?;
         Ok((code == 0).then(|| String::from_utf8_lossy(&out).into_owned()))
     }
 }
 
-/// Files of a folder that still hold conflict markers.
+/// What the other side's version of a file is called, where the two cannot be in one.
+pub const OTHER: &str = ".other";
+
+/// Whether a file holds conflict markers. A link is not followed.
+fn marked(file: &Path) -> bool {
+    fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) && fs::read(file).is_ok_and(|t| String::from_utf8_lossy(&t).lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")))
+}
+/// Shows both sides of a file where Git leaves only one: it is gone on one side, or it is not text. Gives the file to put right.
+fn beside(folder: &Path, file: &str, mine: Option<Vec<u8>>, other: Option<Vec<u8>>, me: &str, them: &str) -> Res<String> {
+    let path = folder.join(file);
+    if mine.is_none() && other.is_none() { return Ok(file.into()) }      // it has another name on each side, and those are named too
+    let link = fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+    let text = |b: &Option<Vec<u8>>| b.as_ref().map_or(Some(String::new()), |b| String::from_utf8(b.clone()).ok().filter(|t| !t.contains('\0'))).map(|t| if t.is_empty() || t.ends_with('\n') { t } else { t + "\n" });
+    if let Some(up) = path.parent() { fs::create_dir_all(up).map_err(at(up))? }
+    if !link && let (Some(a), Some(b)) = (text(&mine), text(&other)) {
+        fs::write(&path, format!("<<<<<<< {me}\n{a}=======\n{b}>>>>>>> {them}\n")).map_err(at(&path))?;
+        return Ok(file.into())
+    }
+    if mine.is_none() { fs::remove_file(&path).map_err(at(&path))? }
+    let mut name = format!("{file}{OTHER}");
+    while fs::symlink_metadata(folder.join(&name)).is_ok() { name += OTHER }
+    let to = folder.join(&name);
+    fs::write(&to, other.unwrap_or_else(|| format!("{file} was removed here: {them}\nTo remove it too, remove both files. To keep it, remove only this one.\n").into_bytes())).map_err(at(&to))?;
+    Ok(name)
+}
+/// Tells how the two sides of these files are shown.
+pub fn both_sides(files: &[String], me: &str, them: &str) -> String {
+    let (apart, marks): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| f.ends_with(OTHER));
+    let mut said = vec![];
+    if !marks.is_empty() { said.push(format!("Both sides are now in those files, between <<<<<<< ({me}) and >>>>>>> ({them}). Where one side is empty, the file was removed there.")) }
+    if !apart.is_empty() { said.push(format!("A file that ends in {OTHER} is the other side ({them}) of one that is not text, which is as before ({me}), or gone if it was removed. Put the right one under its own name, and remove the one that ends in {OTHER}.")) }
+    said.join(" ")
+}
+/// The files that are meant, by their own names.
+pub fn their_own(files: &[String]) -> String { files.iter().map(|f| f.trim_end_matches(OTHER)).collect::<Vec<_>>().join(", ") }
+
+/// Files of a folder where both sides of a conflict are still there.
 pub fn unfinished(folder: &Path, files: &[String]) -> Vec<String> {
-    files.iter().filter(|f| fs::read(folder.join(f)).is_ok_and(|t| String::from_utf8_lossy(&t).lines().any(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")))).cloned().collect()
+    files.iter().filter(|f| if f.ends_with(OTHER) { fs::symlink_metadata(folder.join(f)).is_ok() } else { marked(&folder.join(f)) }).cloned().collect()
 }

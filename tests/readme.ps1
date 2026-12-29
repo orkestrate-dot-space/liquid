@@ -20,13 +20,16 @@ function Says($text) {
 
 $bin = Join-Path $env:USERPROFILE '.local\bin'
 Try-It "irm '$from/install.ps1' | iex"; Says 'Installed Liquid'
-$env:PATH = "$bin;$env:PATH"
+# A new terminal gets its PATH from here.
+$user = [Environment]::GetEnvironmentVariable('Path', 'User')
+if (($user -split ';') -notcontains $bin) { throw "MISSING on the PATH: $bin" }
 
 Try-It 'liquid --version'
 Try-It 'liquid list'; Says 'No apps yet.'
 
 # Re-running installer upgrades cleanly in place.
 Try-It "irm '$from/install.ps1' | iex"; Says 'Installed Liquid'
+if (@([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' -eq $bin).Count -ne 1) { throw 'the PATH was added twice' }
 
 # If python3 is present, verify Form A direct starter works with zero Bun.
 if (Get-Command python3 -ErrorAction SilentlyContinue) {

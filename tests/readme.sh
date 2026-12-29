@@ -14,6 +14,10 @@ cat out
 says 'Installed Liquid'
 [ ! -e "$home/.bun" ] || { echo 'Bun should not be installed'; exit 1; }
 
+# What someone gets who opens a new terminal afterwards, with nothing else done.
+fresh() { env -i HOME="$1" SHELL=/bin/bash PATH="/usr/bin:/bin" TERM=dumb bash -ic "$2" > out 2>&1 || { cat out; exit 1; }; }
+fresh "$home" 'liquid --version'; echo 'ok: a new terminal finds liquid'
+
 run() { "${clean[@]}" PATH="$home/.local/bin:/usr/bin:/bin" bash -euc "$1" > out 2>&1 || { cat out; exit 1; }; }
 
 # 2. Form A direct starter works offline with zero Bun (Python or POSIX sh).
@@ -24,6 +28,7 @@ run "liquid init hello && cd hello && ./hello hi && ./hello stop"; says 'hello w
 # 3. Re-running installer upgrades cleanly in place.
 "${clean[@]}" bash -c "curl -fsSL '$from/install.sh' | sh" > out 2>&1 || { cat out; exit 1; }
 says 'Installed Liquid'
+[ "$(grep -c '.local/bin' "$home/.bashrc")" = 1 ] || { echo 'the PATH was added twice'; cat "$home/.bashrc"; exit 1; }
 
 # 4. Someone without Liquid installs the shared Git app directly via install.sh.
 (cd hello && git init -q && git add -A && git -c user.name=maker -c user.email=maker@localhost commit -qm first)
@@ -33,7 +38,15 @@ mkdir -p "$home/user"
 "${user[@]}" PATH="/usr/bin:/bin" bash -c "curl -fsSL '$from/install.sh' | sh -s -- '$app'" > out 2>&1 || { cat out; exit 1; }
 cat out
 says 'Installed hello.'
+fresh "$home/user" 'hello hi'; says 'hello world'
 "${user[@]}" PATH="$home/user/.local/bin:/usr/bin:/bin" bash -euc "hello hi && hello uninstall --help && liquid uninstall hello --yes" > out 2>&1 || { cat out; exit 1; }
 says 'hello world'
 says 'Uninstalled hello'
+
+# 5. The same for someone who has Liquid in another place, which stays the only one.
+mkdir -p "$home/other/bin" && cp "$home/.local/bin/liquid" "$home/other/bin/"
+env -i HOME="$home/other" SHELL=/bin/bash LIQUID_FROM="$from" TERM=dumb PATH="$home/other/bin:/usr/bin:/bin" bash -c "curl -fsSL '$from/install.sh' | sh -s -- '$app'" > out 2>&1 || { cat out; exit 1; }
+says 'Installed hello.'
+[ ! -e "$home/other/.local/bin/liquid" ] || { echo 'a second Liquid was installed'; exit 1; }
+env -i HOME="$home/other" PATH="$home/other/bin:/usr/bin:/bin" liquid uninstall hello --yes > /dev/null
 echo "all release smoke checks passed on $(uname -sm)"

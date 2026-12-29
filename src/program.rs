@@ -1,8 +1,8 @@
 //! One running program of an app: a process that exchanges JSON-RPC 2.0 messages with Liquid, one per line, over its standard
 //! input and output. docs/languages.md lists the messages.
-use crate::{app::App, os, util::{Res, found, lines, lock, parse, say, sleep}};
+use crate::{app::App, os, util::{Res, found, lines, lock, now, parse, say, sleep}};
 use serde_json::{Map, Value, json};
-use std::{collections::{BTreeMap, VecDeque}, io::Write, path::Path, process::{Command, Stdio}, sync::{Arc, Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}, mpsc::{Receiver, Sender, channel}}, thread, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, VecDeque}, io::Write, path::Path, process::{Command, Stdio}, sync::{Arc, Condvar, Mutex, LazyLock, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}, mpsc::{Receiver, Sender, channel}}, thread, time::{Duration, Instant}};
 
 const START_MS: u64 = 15_000;
 const STOP_MS: u64 = 5000;
@@ -12,25 +12,38 @@ const SET_UP_MS: u64 = 60_000;
 pub const PROTOCOL: i64 = 2;
 
 // Standard JSON-RPC 2.0 error codes
-pub const ERR_PARSE: i64 = -32700;
-#[allow(dead_code)]
-pub const ERR_INVALID_REQ: i64 = -32600;
 pub const ERR_METHOD_NOT_FOUND: i64 = -32601;
 pub const ERR_INVALID_PARAMS: i64 = -32602;
 pub const ERR_INTERNAL: i64 = -32603;
 
 // Liquid-specific JSON-RPC 2.0 error codes
 pub const ERR_CANCELLED: i64 = -32001;
-#[allow(dead_code)]
-pub const ERR_CALL_MOVED: i64 = -32002;
 pub const ERR_UNAVAILABLE: i64 = -32003;
-#[allow(dead_code)]
-pub const ERR_VERSION_MISMATCH: i64 = -32004;
 pub const ERR_NOT_ACTIVE: i64 = -32005;
-#[allow(dead_code)]
 pub const ERR_HOOK_REJECTED: i64 = -32006;
 
-static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(0);
+/// A failed request: what it says, and the code and data to answer with.
+pub struct Fail {
+    pub code: i64,
+    pub message: String,
+    pub data: Option<Value>,
+}
+impl Fail {
+    pub fn new(code: i64, message: impl Into<String>) -> Self { Self { code, message: message.into(), data: None } }
+    pub fn data(mut self, data: Option<Value>) -> Self { self.data = data; self }
+}
+impl From<String> for Fail {
+    fn from(message: String) -> Self { Self::new(ERR_INTERNAL, message) }
+}
+impl From<Fail> for String {
+    fn from(f: Fail) -> Self { f.message }
+}
+impl std::fmt::Display for Fail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.message) }
+}
+
+/// Goes on from the time Liquid started, so that no two programs of an app ever have the same id, also after a restart.
+static INSTANCE_SEQ: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now()));
 
 pub fn rpc_req(id: Value, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
@@ -50,7 +63,7 @@ pub fn err_message(e: &Value) -> String {
     if let Some(m) = e.get("message").and_then(Value::as_str) { m.to_string() } else { text(e) }
 }
 
-type End = Box<dyn FnOnce(Res<Value>) + Send>;
+type End = Box<dyn FnOnce(Result<Value, Fail>) + Send>;
 
 pub type Piece = Box<dyn Fn(&Value) + Send + Sync>;
 
@@ -66,6 +79,8 @@ pub struct Call {
     pub job: AtomicBool,
     /// The program it goes to, when it is not for a tool: a plugin that joins in on one.
     pub to: Option<String>,
+    /// The running program that made it, when a plugin did.
+    pub by: Option<String>,
     /// Which plugin joins in on which tool above this call. It is not asked about what it does there itself.
     pub within: Vec<(String, String)>,
     /// Its program went away, so nobody answered it.
@@ -82,11 +97,11 @@ pub struct Call {
 }
 impl Call {
     pub fn new(key: String, target: &str, input: Value, from: &str, since: u64, end: End) -> Arc<Call> {
-        Call::inside(key, target, input, from, since, None, vec![], end)
+        Call::inside(key, target, input, from, since, None, vec![], None, end)
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn inside(key: String, target: &str, input: Value, from: &str, since: u64, to: Option<String>, within: Vec<(String, String)>, end: End) -> Arc<Call> {
-        Arc::new(Call { key, target: target.into(), input, from: from.into(), since, job: false.into(), to, within, cut: false.into(), early: false.into(), stopped: false.into(), above: OnceLock::new(), piece: OnceLock::new(), end: Mutex::new(Some(end)) })
+    pub fn inside(key: String, target: &str, input: Value, from: &str, since: u64, to: Option<String>, within: Vec<(String, String)>, by: Option<String>, end: End) -> Arc<Call> {
+        Arc::new(Call { key, target: target.into(), input, from: from.into(), since, job: false.into(), to, by, within, cut: false.into(), early: false.into(), stopped: false.into(), above: OnceLock::new(), piece: OnceLock::new(), end: Mutex::new(Some(end)) })
     }
     /// Whether it comes from this plugin joining in on this very tool.
     pub fn inside_of(&self, plugin: &str) -> bool { self.within.iter().any(|(p, t)| p == plugin && *t == self.target) }
@@ -94,12 +109,12 @@ impl Call {
     pub fn under(&self, key: &str) -> bool { self.key == key || self.above.get().is_some_and(|a| a.iter().any(|k| k == key)) }
     /// What calls made for this one are under.
     pub fn line(&self) -> Vec<String> { self.above.get().into_iter().flatten().chain([&self.key]).cloned().collect() }
-    pub fn answer(&self, r: Res<Value>) { if let Some(f) = lock(&self.end).take() { f(r) } }
+    pub fn answer(&self, r: Result<Value, Fail>) { if let Some(f) = lock(&self.end).take() { f(r) } }
 }
 
 pub struct Program {
     pub name: String,
-    /// Unique identifier for this running instance (e.g. `notes#3`), used for contribution auto-disposal.
+    /// Unique identifier for this running instance (e.g. `notes#1798556677001`), used for contribution auto-disposal.
     pub instance_id: String,
     pub pid: u32,
     pub hash: String,
@@ -258,16 +273,18 @@ impl Program {
     pub fn has(&self, tool: &str) -> bool { lock(&self.tools).iter().any(|t| t["name"] == tool) }
 
     /// Hands it a `tools/call` request. One that does not have what the tool asks for is not handed over, and the error says why.
-    pub fn give(&self, call: Arc<Call>) -> Res {
+    pub fn give(&self, call: Arc<Call>) -> Result<(), Fail> {
         let input = match lock(&self.tools).iter().find(|t| call.to.is_none() && t["name"] == call.target) {
-            Some(t) => crate::input::fits(t, &call.input)?,
+            Some(t) => crate::input::fits(t, &call.input).map_err(|e| Fail::new(ERR_INVALID_PARAMS, e).data(Some(crate::input::schema_error_data(t, &call.input))))?,
             None => call.input.clone(),
         };
         let id = self.next.fetch_add(1, SeqCst) + 1;
+        let mut meta = json!({ "from": call.from, "progressToken": id });
+        if let Some(by) = &call.by { meta["instanceId"] = by.as_str().into() }
         let m = rpc_req(json!(id), "tools/call", json!({
             "name": call.target,
             "arguments": input,
-            "_meta": { "from": call.from, "progressToken": id },
+            "_meta": meta,
         }));
         lock(&self.calls).insert(id, call);
         self.send(&m);

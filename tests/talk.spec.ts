@@ -137,6 +137,15 @@ export const drop = () => gone()`
   expect(await why(app.call('a.extra', { x: 4 }, 'x'))).toContain('there is no tool a.extra')
 })
 
+test('a plugin can ask for every tool, also those that liquid.json hides from agents', async () => {
+  const { app } = await start({
+    [S]: "import { request } from 'liquid'\nexport const say = () => 1\nexport const names = async ({ all }: { all: boolean }) => (await request('tools/list', { all })).tools.map((t: any) => t.name).sort()",
+    'plugins/b/plugin.json': { joins: { on: ['liquid.changed'] } }, 'plugins/b/server.ts': 'export const on = () => {}\nexport const deep = () => 2',
+  }, { mcp: ['a.say'] })
+  expect(await app.call('a.names', { all: false }, 'x')).toEqual(['say'])
+  expect(await app.call('a.names', { all: true }, 'x')).toEqual(['a.names', 'a.say', 'b.deep'])      // `on` is Liquid's to call
+})
+
 test('an agent sees pictures, progress, and can stop a call', async () => {
   const { app, dir, data } = await start({ [S]: slow, 'plugins/b/server.ts': `export const shot = () => ({ type: 'image', file: '${TMP}/liquid-shot-${process.pid}.png' })\nexport const pair = () => [{ type: 'text', text: 'one' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }]` })
   const file = `${TMP}/liquid-shot-${process.pid}.png`

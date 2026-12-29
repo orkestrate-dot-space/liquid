@@ -10,6 +10,8 @@ is still there.
     ./notes call notes.save --key hello --text "We chose Rust for its size"
     ./notes call notes.get --key hello
 
+The default template is in Python and needs Python 3. TypeScript plugins, which most official ones are, need Bun.
+
 `liquid init .` turns the folder you are in into an app.
 
 `liquid` builds and runs apps. People use an app by its own name: `init` writes a small script, `notes/notes`, for
@@ -76,7 +78,7 @@ A plugin is a **process, swap, and trust boundary**, not a tiny file. Group cohe
 
 **Contributions, hooks, and events.** Plugins register tools, hooks, and custom extensions dynamically via `contributions/register` (automatically disposed when a plugin stops or reloads).
 
-- **Hooks (`hooks/emit`)** run subscribers sequentially so each can inspect or transform a value. If a `before` hook rejects, the call is refused with `-32006`.
+- **Hooks (`hooks/emit`)** run subscribers sequentially so each can inspect or transform a value. If a plugin refuses, in a `before` hook or in `hooks/emit`, the caller gets `-32006`.
 - **Events (`events/emit`)** broadcast non-blockingly to subscribers without waiting for their results — ideal for UI/SSE fan-out.
 - Built-in moments include `liquid.changed`, `liquid.told`, `liquid.plugin.ended`, `liquid.contributions.changed`, `liquid.connected`, `liquid.failed`, and `liquid.newer`.
 
@@ -115,9 +117,8 @@ Search official plugins and templates first:
 
 Add a plugin to an app with `APP add`:
 
-- Official plugins (`APP add handles`, `APP add storage`, `APP add typescript`) install from `orkestrate-dot-space/liquid-plugins` into `plugins/liquid/<name>/`.
-- External Git plugins (`APP add ann/beats`, `APP add ann/beats@1.2.0`) install into `plugins/<name>/`.
-- For running apps, `APP add` automatically loads the new plugin (`load -m "add <name>"`). Pass `--no-load` to inspect the source before running anything.
+- Official plugins (`APP add handles`, `APP add typescript`) install from `orkestrate-dot-space/liquid-plugins` into `plugins/liquid/<name>/`, and are loaded at once (`load -m "add <name>"`). Pass `--no-load` to look at the source first. They have no version numbers: `add` and `update` take the newest, and `APP add storage@COMMIT` takes that commit.
+- External Git plugins (`APP add ann/beats`, `APP add ann/beats@1.2.0`, `APP add ann/tools#beats@1.2.0` for one in a folder) install into `plugins/<name>/`. None of it runs until the next `APP load` or `APP check`, so read it first.
 
 `APP remove PLUGIN` deletes the plugin directory (accepting either `<name>` or `liquid/<name>`) and loads the change. It rolls back cleanly if the load fails, and is undoable via `APP undo N`.
 
@@ -131,7 +132,7 @@ Add a plugin to an app with `APP add`:
 
 Any `-g` plugin can also override Liquid's built-in CLI commands (`list`, `search`, `install`, `uninstall`, `run`, `remove`, `update`, `apply`) in any language. Pass `--original` (or `APP app CMD`) to bypass the override and run the native Rust fallback immediately.
 
-**Sharing a plugin.** Put its folder in a repository of its own (or inside a monorepo like `liquid-plugins`), with `plugin.json` or a builder-matched entrypoint (`index.ts`, `index.py`, `package.blood`, etc.) and a `README.md`. Give the repository topics like `liquid-plugin`, `liquid-language`, or `<app>-plugin` so others can find it.
+**Sharing a plugin.** Put its folder in a repository of its own (or inside a monorepo like `liquid-plugins`), with `plugin.json` or a builder-matched entrypoint (`index.ts`, `index.py`, `package.blood`, etc.) and a `README.md`. Give the repository a topic named after the app it is for, such as `notes-plugin`, so others can find it.
 
 ## Changing an app
 
@@ -157,11 +158,11 @@ The app's folder can be a Git repository. Liquid keeps its own history elsewhere
 - When a message mentions a limit, say where to change it: "cut at 20000 characters; the limit is `MOST` in `plugins/pages/index.ts`".
 - In `AGENTS.md`, list which file to edit for what.
 
-Liquid validates every tool call's input against its schema before running the tool. On mismatch it returns `-32602` with structured `data` (`tool`, `missingFields`, `unknownFields`, `expectedSchema`) so agents can fix cross-plugin breaks immediately.
+Liquid validates every tool call's input against its schema before running the tool. On mismatch the agent gets an MCP tool result with `isError: true` and the reason as text. A plugin that calls a tool gets `-32602` with structured `data` (`tool`, `missingFields`, `unknownFields`, `expectedSchema`).
 
 ## Settings and keys
 
-Put them in a `.env` file: in the app's folder for all plugins, or in `plugins/NAME/.env` for one. Plugins read them as environment variables. `.env` files are never recorded in versions, and `liquid build` leaves them out.
+Put them in a `.env` file: in the app's folder for all plugins, or in a plugin's own folder for that one, such as `plugins/liquid/web/.env`. Plugins read them as environment variables. `.env` files are never recorded in versions, and `liquid build` leaves them out.
 
 ## Testing an app
 
@@ -242,7 +243,7 @@ Someone who cloned your repository to work on it types `liquid install` in its f
 - Git is required for fetching and updating apps and plugins.
 - There is one Liquid on a computer, shared by all apps.
 - When a plugin stops, Liquid also stops the processes it started, except any that detached themselves into a session of their own.
-- Even with a storage plugin, `liquid.db` holds the list of versions, finished steps, and automatic state snapshots.
+- Even with a storage plugin, `liquid.db` holds the list of versions, finished steps, and copies from before a state changed its format. The automatic snapshots are kept by the storage plugin.
 - On Windows, programs that a plugin started are ended without being asked to stop first. `pipes` and Blood plugins have not been tested there.
 
 ## Common mistakes & recovery
@@ -250,7 +251,7 @@ Someone who cloned your repository to work on it types `liquid install` in its f
 | Symptom | Cause | Fix |
 |---|---|---|
 | Edits don't take effect | Files were saved without loading | Run `APP load -m "why"` (or `APP check` first to dry-run) |
-| `invalid params` (`-32602`) | Tool input doesn't match its JSON Schema | Read `data.missingFields` / `data.unknownFields` in the error and fix caller or schema |
+| Tool input doesn't match its JSON Schema | Agent gets `isError: true` with the message; plugins get `-32602` with `data.missingFields` / `data.unknownFields` | Fix caller or schema |
 | File outside `plugins/` not found at runtime | Runtime `cwd` only contains what `keep` lists | Resolve relative to `appDir()` (`params.appDir` in `initialize`), not `cwd` |
 | Slow loads / huge `data/programs/` for Rust plugin | Default `"keep"` is `["."]` (copies `target/`) | Set `"keep": ["target/release/<bin>"]` in `plugins/<name>/plugin.json` |
 | Broken data after an update | State format changed without a version bump | Run `APP undo N --restore-state` (or `back N --restore-state`) |

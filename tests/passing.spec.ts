@@ -67,6 +67,31 @@ test('one change goes to someone else as a file, and only that one', async () =>
   expect(await ann.ok(hers, 'call', 'notes.last')).toBe('2')
 })
 
+test('a change to a picture that was changed here too shows both, and loads once one is chosen', async () => {
+  const { root, ann, ben, hers, his } = await both()
+  const pic = 'plugins/notes/dot.png'
+  write(hers, { [pic]: '\0 base' })
+  await ann.ok(hers, 'load', '-m', 'a dot')                                            // the first use makes version 1 of it
+  write(his, { [pic]: '\0 base' })
+  await ben.ok(his, 'load', '-m', 'the same dot')
+  write(his, { [pic]: '\0 his' })
+  await ben.ok(his, 'load', '-m', 'his dot')
+  const change = join(root, 'dot.patch')
+  expect(await Bun.spawn([LIQUID[0]!, '--app', his, 'show', '3', '--patch'], { env: ben.env, stdout: Bun.file(change) }).exited).toBe(0)      // as with `>`
+  write(hers, { [pic]: '\0 hers' })
+  await ann.ok(hers, 'load', '-m', 'her dot')
+  const r = await ann.liquid(hers, 'apply', change)
+  expect(r.err).toContain(`${pic}.other`)
+  const aside = /are in (.*)\. Put them right/.exec(r.err)![1]!
+  expect([pic, `${pic}.other`].map((f) => readFileSync(join(aside, f), 'utf8'))).toEqual(['\0 hers', '\0 his'])
+  expect((await ann.liquid(hers, 'load', aside, '-m', 'x')).err).toContain('still hold both sides')
+  // Hers it stays, so nothing is left to load, and the folder is free for the next change.
+  write(aside, { [`${pic}.other`]: null })
+  await ann.ok(hers, 'load', aside, '-m', 'hers')
+  expect(readFileSync(join(hers, pic), 'utf8')).toBe('\0 hers')
+  expect((await ann.liquid(hers, 'apply', change)).err).toContain(`${pic}.other`)
+})
+
 test('what someone changed in their copy is looked at and taken in from its link, all or one commit', async () => {
   const { root, git, save, person, ann, hers, his } = await both()
   await ann.ok(hers, 'start')

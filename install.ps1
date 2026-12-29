@@ -2,8 +2,9 @@
 #   irm https://github.com/orkestrate-dot-space/liquid/releases/latest/download/install.ps1 | iex
 #
 # Environment variables:
-#   $env:LIQUID_VERSION = 'v0.2.0'   installs that version instead of the newest
+#   $env:LIQUID_VERSION = 'v0.3.0'   installs that version instead of the newest
 #   $env:LIQUID_BIN = 'C:\some\bin'  puts liquid.exe there instead of ~\.local\bin
+#   $env:LIQUID_NO_PATH = '1'        leaves your PATH alone
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 $ErrorActionPreference = 'Stop'
 
@@ -12,7 +13,8 @@ $bin = if ($env:LIQUID_BIN) { $env:LIQUID_BIN } else { Join-Path $env:USERPROFIL
 $app = if ($Rest -and $Rest.Length -gt 0) { $Rest[0] } else { '' }
 $has = { param($c) [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 
-$arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+# There is one build for Windows. Windows 11 on Arm runs it too.
+$arch = 'x64'
 $url = if ($env:LIQUID_FROM) { "$($env:LIQUID_FROM)/liquid-windows-$arch.zip" } elseif ($env:LIQUID_VERSION) { "$repo/releases/download/$($env:LIQUID_VERSION)/liquid-windows-$arch.zip" } else { "$repo/releases/latest/download/liquid-windows-$arch.zip" }
 
 $part = Join-Path ([System.IO.Path]::GetTempPath()) "liquid-install-$PID"
@@ -26,10 +28,27 @@ try {
     Move-Item -Force (Join-Path $part 'liquid.exe') (Join-Path $bin 'liquid.exe')
     Write-Output "Installed Liquid in $(Join-Path $bin 'liquid.exe')"
   }
-  $env:PATH = "$bin;$env:PATH"
+  # Commands of apps go to ~\.local\bin, also when Liquid itself is somewhere else.
+  foreach ($d in @($bin, (Join-Path $env:USERPROFILE '.local\bin')) | Select-Object -Unique) {
+    if ($d -eq $bin -and -not (Test-Path (Join-Path $bin 'liquid.exe'))) { continue }
+    if (-not $env:LIQUID_NO_PATH) {
+      # For every terminal from now on. Read as it is written, so that names such as %USERPROFILE% stay in it.
+      $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+      $was = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+      if (($was -split ';') -notcontains $d) {
+        $key.SetValue('Path', (@($d, $was) -ne '' -join ';'), 'ExpandString')
+        # Setting any variable this way tells the programs that run, so that new terminals know.
+        [Environment]::SetEnvironmentVariable('LIQUID_PATH_SET', $null, 'User')
+        Write-Output "$d is on your PATH from now on."
+      }
+      $key.Close()
+    }
+    if (($env:PATH -split ';') -notcontains $d) { $env:PATH = "$d;$env:PATH" }
+  }
   if ($app) {
-    & (Join-Path $bin 'liquid.exe') install @Rest
-    exit $LASTEXITCODE
+    & liquid install @Rest
+    # `exit` would close the window of whoever pasted this.
+    if ($LASTEXITCODE) { throw "liquid install did not work ($LASTEXITCODE)" }
   }
 } finally {
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $part

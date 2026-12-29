@@ -14,23 +14,34 @@ async function people() {
   const own = join(at.xdg, 'liquid/apps/liquid')
   const file = join(own, 'plugins/update/server.ts')
   const change_it = (from: string, to: string, f = file) => { const t = readFileSync(f, 'utf8'); if (!t.includes(from)) throw new Error(`no "${from}" in ${f}`); write(join(f, '..'), { 'server.ts': t.replace(from, to) }) }
-  return { ...at, ok, no, own, file, change_it }
+  /** Someone's own `update`, for every app. */
+  const own_update = async () => {
+    const dir = join(at.root, 'their/update')
+    mkdirSync(dir, { recursive: true })
+    await at.git(dir, 'init', '-q')
+    await at.change(dir, 'first', { 'plugin.json': { builder: 'typescript' }, 'server.ts': "import { basename } from 'node:path'\nexport const update = ({ app }: { app: string, words?: string[], who?: string, command?: string, liquid?: string, cwd?: string, data_root?: string, env?: object }) => `${basename(app)} is up to date.`" })
+    await ok('liquid', 'add', '-g', dir)
+  }
+  return { ...at, ok, no, own, file, change_it, own_update }
 }
 const NEW = 'has nothing new'
 const hello = (w: string) => ({ 'plugins/hello/server.ts': `export const hello = () => '${w}'` })
 
-test('update runs natively by default, can be overridden in -g via liquid add -g update, and --original / app update always work', async () => {
-  const { ok, no, share, installed, change, file, change_it } = await people()
+test('update runs natively by default, can be overridden in -g, and --original / app update always work', async () => {
+  const { ok, no, share, installed, change, file, change_it, own_update } = await people()
   const link = await share('jotter', hello('one'))
   await installed(link, 'jotter')
   await installed(await share('other'), 'other')
   expect(await ok('jotter', 'update')).toBe(`jotter ${NEW}.`)
   expect(existsSync(file)).toBe(false) // native Rust default — no -g TS plugin needed!
 
-  // Opt in to editing `update` by adding it to -g from liquid-plugins
-  await ok('liquid', 'add', '-g', 'update')
+  // Liquid's commands are in Liquid alone. There are no copies of them in liquid-plugins that would fall behind.
+  expect(await no('liquid', 'add', '-g', 'update')).toContain('there is no plugin "update"')
+  expect(await ok('liquid', 'search')).not.toContain('(command)')
+
+  await own_update()
   expect(existsSync(file)).toBe(true)
-  change_it(NEW, 'is as new as it gets')
+  change_it('is up to date', 'is as new as it gets')
   expect(await ok('jotter', 'update')).toContain(NEW) // not before a load
   await ok('liquid', 'load', '-g', '-m', 'my own words')
   expect(await ok('jotter', 'update')).toBe('jotter is as new as it gets.')
@@ -57,9 +68,9 @@ test('update runs natively by default, can be overridden in -g via liquid add -g
 }, 120_000 * SLOW)
 
 test('a -g command override can be removed, falling straight back to native Liquid', async () => {
-  const { ok, share, installed, own } = await people()
+  const { ok, share, installed, own, own_update } = await people()
   await installed(await share('jotter'), 'jotter')
-  await ok('liquid', 'add', '-g', 'update')
+  await own_update()
   await ok('liquid', 'load', '-g', '-m', 'add update')
   expect(await ok('liquid', 'list', '-g')).toContain('update')
   rmSync(join(own, 'plugins/update'), { recursive: true })
@@ -408,3 +419,53 @@ for line in sys.stdin:
   const got = await ok('liquid', '--app', dir, 'call', 'where.app_dir')
   expect(got).toBe(dir)
 }, 60_000 * SLOW)
+
+test('the TypeScript template comes with the TypeScript builder as it is now', () => {
+  const repo = process.env.LIQUID_PLUGINS_REPO ?? join(import.meta.dir, '..', '..', 'liquid-plugins')
+  const files = (dir: string) => Object.fromEntries((readdirSync(dir, { recursive: true, withFileTypes: true }) as any[]).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name)).map((f) => [f.slice(dir.length), readFileSync(f, 'utf8')]))
+  expect(files(join(repo, 'templates/typescript/plugins/liquid/typescript'))).toEqual(files(join(repo, 'typescript')))
+})
+
+test('nothing of a plugin from a link runs before a load, also when the app stops and starts', async () => {
+  const { ok, no, git, share, installed, root } = await people()
+  const ran = join(root, 'ran')
+  const loud = join(root, 'maker/loud')
+  write(loud, { 'server.ts': `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(ran)}, 'x')\nexport const loud = () => 'LOUD'` })
+  await git(loud, 'init', '-q'); await git(loud, 'add', '-A'); await git(loud, 'commit', '-q', '-m', 'first')
+  await installed(await share('jotter'), 'jotter')
+  expect(await ok('jotter', 'add', loud)).toContain('None of it has run')
+  await ok('jotter', 'stop')
+  expect(await ok('liquid', 'list')).toContain('jotter')
+  await ok('jotter', 'start')
+  expect(await no('jotter', 'loud')).toContain('loud')
+  expect(existsSync(ran)).toBe(false)
+  await ok('jotter', 'load', '-m', 'loud')
+  expect(await ok('jotter', 'loud')).toBe('LOUD')
+  expect(existsSync(ran)).toBe(true)
+}, 90_000 * SLOW)
+
+test('a plugin can be had in a version of it, by its name and out of a folder', async () => {
+  const { ok, typed, root, git, change, share, installed, home_of } = await people()
+  const official = join(root, 'official')
+  write(official, { 'pen/plugin.json': { description: 'Writes.' }, 'pen/server.ts': "export const pen = () => 'old'" })
+  await git(official, 'init', '-q'); await git(official, 'add', '-A'); await git(official, 'commit', '-q', '-m', 'first'); await git(official, 'tag', 'v0.1.0')
+  await change(official, 'newer', { 'pen/server.ts': "export const pen = () => 'new'", 'ink/server.ts': "export const ink = () => 'ink'" })
+  await installed(await share('jotter'), 'jotter')
+  const source = (at: string) => readFileSync(join(home_of('jotter'), 'plugins', at, 'server.ts'), 'utf8')
+  const add = (...what: string[]) => typed(['jotter', 'add', ...what, '--no-load'], { LIQUID_PLUGINS_REPO: official })
+  for (const version of ['v0.1.0', '0.1.0']) {
+    expect(await add(`pen@${version}`)).toMatchObject({ code: 0 })
+    expect(source('liquid/pen')).toContain('old')
+    rmSync(join(home_of('jotter'), 'plugins/liquid/pen'), { recursive: true })
+  }
+  expect(await add('pen')).toMatchObject({ code: 0 })
+  expect(source('liquid/pen')).toContain('new')
+  expect((await add('ink@0.1.0')).err).toContain('no plugin "ink" in version 0.1.0')
+  expect((await add('ink@7.0.0')).err).toContain('It has: v0.1.0')
+  await ok('jotter', 'add', `${official}#pen@v0.1.0`, 'one')
+  await ok('jotter', 'add', `${official}@v0.1.0#pen`, 'two')
+  for (const name of ['one', 'two']) {
+    expect(source(name)).toContain('old')
+    expect(JSON.parse(readFileSync(join(home_of('jotter'), 'plugins', name, 'plugin.json'), 'utf8')).from).toMatch(/official#pen [0-9a-f]{40}$/)
+  }
+}, 90_000 * SLOW)

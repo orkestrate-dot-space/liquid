@@ -14,7 +14,7 @@ mod store;
 mod util;
 
 use client::{Client, find_app, nothing};
-use commands::{COMMANDS, connecting, discover_plugins, fetch, find_plugin_dir, git_in, is_link, is_plugin_dir, known_apps, merge_into, plugins_in, settle, split_subpath, versioned, whole, without_password, write_script};
+use commands::{COMMANDS, connecting, discover_plugins, fetch, find_plugin_dir, git_in, is_link, is_plugin_dir, known_apps, merge_into, plugins_in, pinned, settle, split_subpath, versioned, whole, without_password, write_script};
 use input::{find_tool, input_from, names_of, short_names, usage};
 use program::text;
 use serde_json::{Value, json};
@@ -25,12 +25,13 @@ const HELP: &str = "liquid: builds and runs apps, and lets you change them while
 
   liquid install LINK [--as NAME]         get an app from its Git link, with its source, to change as you like.
                                           ann/notes is github.com/ann/notes, and ann/notes@1.2.0 is its version 1.2.0
-                                          Find apps & plugins: https://github.com/topics/liquid-app, https://github.com/topics/liquid-plugin
+                                          Find apps: https://github.com/topics/liquid-app
   liquid install                          use the app in this folder by its name, for one you cloned with Git
   liquid run LINK [TOOL] [ARGS...]        try an app from its Git link without installing it, or run a tool of an installed app
   liquid uninstall NAME                   remove an installed app, its command link, and its data (lists first; --yes to delete)
   liquid search [QUERY]                   search official plugins and templates in liquid-plugins
-  liquid add APP NAME|LINK [--no-load]    put an official or Git plugin in an app (auto-loads). In the app's folder: liquid add NAME|LINK
+  liquid add APP NAME|LINK [--no-load]    put a plugin in an app. An official one, by NAME, is loaded at once;
+                                          one from a LINK runs after you load it. In the app's folder: liquid add NAME|LINK
   liquid add -g NAME|LINK                 put a plugin in Liquid itself, for every app
   liquid update APP [PLUGIN]              get the latest release tag and keep your own changes (--head for HEAD, --dry-run to preview)
   liquid init FOLDER [--name NAME] [--template NAME] [--with PLUGINS]  make a self-contained app. Use . for the folder you are in
@@ -56,8 +57,9 @@ Changing it
   liquid undo N                reverse what version N changed, and keep everything after it
   liquid back N                return the whole app to version N
   liquid copy NAME             get your own folder with the running version, to edit while others change the app too
-  liquid add LINK [NAME]       add a Git plugin into plugins/<name>/ (supports #subpath, --head, --no-load)
-  liquid add [NAME]            add an official plugin into plugins/liquid/<name>/ (or list available plugins)
+  liquid add LINK [NAME]       add a Git plugin into plugins/<name>/ (supports #subpath, @version, --head). It runs after `load`
+  liquid add [NAME]            add an official plugin into plugins/liquid/<name>/ and load it (NAME@COMMIT for that version, --no-load to look first),
+                               or list those there are
   liquid remove PLUGIN         remove a plugin and load (undoable with `undo N`)
   liquid ... -g                any of these for what is on this computer and not in one app, such as `liquid undo 3 -g`.
                                A tool of a -g plugin named like a command takes its place in every app; --original or `app CMD` uses Liquid's own
@@ -243,7 +245,7 @@ fn init(to: &str, with: Option<String>, template: Option<String>, custom_name: O
             made.push(format!("template {tpl}"));
             if let Some(list) = with {
                 for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if is_link(item) { add_from(&full, item, None, false, true, "liquid", "init", &[])?; made.push(format!("plugins/{item}")); }
+                    if is_link(item) { add_from(&full, item, None, false, "liquid", &[])?; made.push(format!("plugins/{item}")); }
                     else { add(&full, Some(item), true, "liquid", "init", &[])?; made.push(format!("plugins/liquid/{item}")); }
                 }
             }
@@ -272,7 +274,7 @@ fn init(to: &str, with: Option<String>, template: Option<String>, custom_name: O
             fs::write(full.join("liquid.json"), format!("{settings:#}\n")).map_err(at(&full.join("liquid.json")))?;
             if let Some(list) = with {
                 for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    if is_link(item) { add_from(&full, item, None, false, true, "liquid", "init", &[])?; made.push(format!("plugins/{item}")); }
+                    if is_link(item) { add_from(&full, item, None, false, "liquid", &[])?; made.push(format!("plugins/{item}")); }
                     else { add(&full, Some(item), true, "liquid", "init", &[])?; made.push(format!("plugins/liquid/{item}")); }
                 }
             } else if !had {
@@ -415,7 +417,7 @@ fn command_for(me: &str, tools: &[Value], word: &str, folder: &Path) -> String {
     app::before(me, tools, word).unwrap_or_else(|| format!("liquid --app {}", app::quoted(&folder.display().to_string())))
 }
 
-/// Auto-loads a running app after `add` unless `--no-load` or `-g`. Returns `None` if skipped or app is not running.
+/// Loads an app after `add` of an official plugin, or of one that is there for every app, unless `--no-load` or `-g`. Returns `None` if skipped or app is not running.
 fn maybe_auto_load(app: &Path, name: &str, no_load: bool, who: &str) -> Option<Res<String>> {
     if no_load || own::is_global(app) { return None }
     let data = place::of(app, false).ok()?.data;
@@ -439,6 +441,15 @@ fn add(app: &Path, name: Option<&str>, no_load: bool, me: &str, who: &str, tools
         put(&format!("Official plugins (liquid-plugins): {}. `{docs} docs NAME` says what one does. Add it with: {add_cmd} add NAME\nBuilders (languages): {}\nSomeone else's plugin: {add_cmd} add LINK", non_builders.join(", "), builders.join(", ")));
         return Ok(())
     };
+    if let (short, Some(v)) = pinned(name) {
+        let part = app.join(".liquid").join(format!("getting-{}", std::process::id()));
+        let r = fs::create_dir_all(app.join(".liquid")).map_err(at(app))
+            .and_then(|()| fetch(&format!("{}@{v}", own::plugins_repo().trim_end_matches('/')), &part, false))
+            .and_then(|()| if part.join(short).is_dir() { Ok(()) } else { Err(format!("liquid-plugins has no plugin \"{short}\" in version {v}")) })
+            .and_then(|()| add_official(app, &part, short, no_load, me, who, tools));
+        let _ = util::clear(&part);
+        return r
+    }
     if !own::is_global(app) && global_plugins().iter().any(|p| p == name) {
         let to = app.join("plugins").join(name);
         if to.exists() { return Err(format!("plugins/{name} is there already in {}", text(&settings["name"]))) }
@@ -455,7 +466,15 @@ fn add(app: &Path, name: Option<&str>, no_load: bool, me: &str, who: &str, tools
         put(&out.join("\n"));
         return Ok(())
     }
-    let tap = own::tap_dir()?;
+    add_official(app, &own::tap_dir()?, name, no_load, me, who, tools)
+}
+
+/// Puts in a plugin from `tap`, which is liquid-plugins in the version that was asked for.
+fn add_official(app: &Path, tap: &Path, name: &str, no_load: bool, me: &str, who: &str, tools: &[Value]) -> Res {
+    let (docs, add_cmd) = (command_for(me, tools, "docs", app), command_for(me, tools, "add", app));
+    let settings = app::read_settings(app)?;
+    let language = settings["language"].as_str().unwrap_or("").to_string();
+    let (available, builders) = (own::tap_plugins(), own::known_builders());
     let src = tap.join(name);
     if !src.is_dir() || name == "templates" {
         return Err(format!("there is no plugin \"{name}\" on this computer or in liquid-plugins. For one of someone else, give its link. Available: {}", available.join(", ")))
@@ -471,7 +490,7 @@ fn add(app: &Path, name: Option<&str>, no_load: bool, me: &str, who: &str, tools
     if let Some(parent) = to.parent() { fs::create_dir_all(parent).map_err(at(parent))?; }
     if own::is_builder_dir(&src) {
         util::copy(&src, &to)?;
-        if let Ok(commit) = git_in(&tap, &["rev-parse", "HEAD"]) {
+        if let Ok(commit) = git_in(tap, &["rev-parse", "HEAD"]) {
             let from = format!("{}#{name} {commit}", without_password(&own::plugins_repo()));
             let _ = settle(&to, None, &language, Some(&from));
         }
@@ -502,7 +521,7 @@ fn add(app: &Path, name: Option<&str>, no_load: bool, me: &str, who: &str, tools
         util::copy(&src, &to)?;
         None
     };
-    let needs = if let Ok(commit) = git_in(&tap, &["rev-parse", "HEAD"]) {
+    let needs = if let Ok(commit) = git_in(tap, &["rev-parse", "HEAD"]) {
         let sub = match &chosen_lang { Some(l) => format!("{name}/{l}"), None => name.to_string() };
         let from = format!("{}#{sub} {commit}", without_password(&own::plugins_repo()));
         settle(&to, chosen_lang.as_deref(), &language, Some(&from))?
@@ -556,12 +575,12 @@ fn docs(name: Option<&str>, app: Option<PathBuf>, me: &str) -> Res {
     Ok(())
 }
 
-fn add_from(app: &Path, link: &str, name: Option<&str>, use_head: bool, no_load: bool, me: &str, who: &str, tools: &[Value]) -> Res {
+fn add_from(app: &Path, link: &str, name: Option<&str>, use_head: bool, me: &str, tools: &[Value]) -> Res {
     let dir = app.join(".liquid");
     fs::create_dir_all(&dir).map_err(at(&dir))?;
     let part = dir.join(format!("getting-{}", std::process::id()));
     let full_link = whole(link);
-    let r = fetch(&full_link, &part, use_head).and_then(|()| take_plugin(app, &full_link, name, no_load, &part, me, who, tools));
+    let r = fetch(&full_link, &part, use_head).and_then(|()| take_plugin(app, &full_link, name, &part, me, tools));
     let _ = fs::remove_dir_all(&part);
     put(&r?);
     Ok(())
@@ -621,7 +640,7 @@ fn seen(app: &Path, name: &str) -> Res<Option<String>> {
 
 fn both_ways(what: &str) -> String { format!("To put it in an app: liquid add APP {what}\nTo put it in Liquid itself, for every app: liquid add -g {what}") }
 
-fn take_plugin(app: &Path, link: &str, name: Option<&str>, no_load: bool, part: &Path, me: &str, who: &str, tools: &[Value]) -> Res<String> {
+fn take_plugin(app: &Path, link: &str, name: Option<&str>, part: &Path, me: &str, tools: &[Value]) -> Res<String> {
     let (base_link, sub) = split_subpath(link);
     let src_root = match sub { Some(s) => part.join(s), None => part.to_path_buf() };
     if !src_root.exists() { return Err(format!("{link} has no folder {}", sub.unwrap_or(""))) }
@@ -663,11 +682,8 @@ fn take_plugin(app: &Path, link: &str, name: Option<&str>, no_load: bool, part: 
     if own::is_global(app) {
         out.push(if own::is_builder_dir(&to) { format!("To make an app in it: liquid init FOLDER --language {name}. In an app you have: liquid add {name}") } else { format!("To put it in an app: liquid add {name}. A tool of it that is named like a command of Liquid takes its place in every app.") });
     }
-    if missing.is_none() && let Some(loaded) = maybe_auto_load(app, &name, no_load, who) {
-        out.push(loaded.map_err(|e| format!("{}\nLoad failed: {e}", out.join("\n")))?);
-    } else {
-        out.push(format!("None of it has run. A plugin can do anything you can on this computer, so look at its source first. Then: {} -m \"why\"", word("load")));
-    }
+    // Its maker is a stranger, so it never loads by itself.
+    out.push(format!("None of it has run. A plugin can do anything you can on this computer, so look at its source first. Then: {} -m \"why\"", word("load")));
     Ok(out.join("\n"))
 }
 
@@ -683,7 +699,7 @@ fn add_global(link: &str, name: Option<&str>, use_head: bool) -> Res {
         if name.is_none() && root.join("liquid.json").exists() {
             return Err(format!("{full_link} is an app, not a plugin. To get it: liquid install {link}\nFor one of its plugins ({}): liquid add -g {link} NAME", plugins_in(&root).join(", ")))
         }
-        put(&take_plugin(&global()?, &full_link, name, true, &part, "liquid -g", "someone", &[])?);
+        put(&take_plugin(&global()?, &full_link, name, &part, "liquid -g", &[])?);
         Ok(())
     })();
     let _ = fs::remove_dir_all(&part);
@@ -858,7 +874,7 @@ fn run() -> Res {
             let who = args.option(&["--who"])?.or(who).or(var("LIQUID_WHO")).or(var("LIQUID_SESSION")).unwrap_or("someone".into());
             let from = args.next();
             return match from.as_deref() {
-                Some(link) if is_link(link) => add_from(&folder, link, args.first(), use_head, no_load, &me, &who, &tools),
+                Some(link) if is_link(link) => add_from(&folder, link, args.first(), use_head, &me, &tools),
                 name => add(&folder, name, no_load, &me, &who, &tools),
             }
         }

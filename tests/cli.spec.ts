@@ -1,7 +1,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { clean, command, folder, LIQUID, linkCommand, run as launch, runner, SLOW, typed, until, WINDOWS, withPath, write } from './helpers.ts'
+import { alive, clean, command, folder, LIQUID, linkCommand, run as launch, runner, SLOW, typed, until, WINDOWS, withPath, write } from './helpers.ts'
 
 // Many suites run side by side, and then a start of Liquid takes its time.
 setDefaultTimeout(30_000 * SLOW)
@@ -70,7 +70,10 @@ test('an agent stays connected through a change and a crash of Liquid, and is to
   expect(found.content[1].text).toBe('[test is now version 2 (agent two: find notes). Tools: notes.find is new.]')
   expect((await a.call('list')).content).toHaveLength(1)
 
-  process.kill(await runner(at.dir), 'SIGKILL')
+  const was = await runner(at.dir)
+  process.kill(was, 'SIGKILL')
+  // Until it is gone it can still take a call, which is then cut off and rightly not done again.
+  await until(() => !alive(was))
   await Bun.sleep(100)
   expect((await a.call('list')).content[0].text).toBe('["milk"]')
   expect((await a.call('nope')).isError).toBe(true)

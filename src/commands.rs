@@ -34,9 +34,22 @@ pub fn versioned(link: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// Normalizes a link (`ann/notes` -> `https://github.com/ann/notes`, `host.tld/a/b` -> `https://host.tld/a/b`).
+/// Splits `storage@0.1.0` or `packages/storage@0.1.0` -> `(storage, Option<version>)`. A folder such as `@ann` has no version.
+pub fn pinned(name: &str) -> (&str, Option<&str>) {
+    let last = name.rfind('/').map_or(0, |i| i + 1);
+    match name[last..].rsplit_once('@') {
+        Some((n, v)) if !n.is_empty() && !v.is_empty() => (&name[..last + n.len()], Some(v)),
+        _ => (name, None),
+    }
+}
+
+/// Normalizes a link (`ann/notes` -> `https://github.com/ann/notes`, `host.tld/a/b` -> `https://host.tld/a/b`). The version
+/// can come after the folder too: `ann/notes#pen@1.2.0` is `ann/notes@1.2.0#pen`.
 pub fn whole(raw: &str) -> String {
     let (base, sub) = split_subpath(raw);
+    if let Some((folder, Some(v))) = sub.map(pinned) && versioned(raw).1.is_none() {
+        return whole(&format!("{}@{v}#{folder}", base.trim_end_matches('/')))
+    }
     let link = if base.len() > 1 && !Path::new(base).exists() { base.trim_end_matches('/') } else { base };
     let plain = |s: &str| !s.is_empty() && !s.starts_with(['.', '-']) && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     let resolved = if let Some((who, what)) = versioned(link).0.split_once('/') && plain(who) && !who.contains('.') && plain(what) && !Path::new(link).exists() {
@@ -291,7 +304,7 @@ pub fn run_native(word: &str, raw_words: &[String], folder: Option<&Path>, me: &
 
 fn cmd_search(words: &[String]) -> Res {
     if words.iter().any(|w| w == "--help" || w == "-h") {
-        put("search: search official plugins and templates in liquid-plugins.\n\n  liquid search           list all official plugins and templates\n  liquid search QUERY     filter by name, kind, description, or tag\n\nCommunity plugins on GitHub: https://github.com/topics/liquid-plugin");
+        put("search: search official plugins and templates in liquid-plugins.\n\n  liquid search           list all official plugins and templates\n  liquid search QUERY     filter by name, kind, description, or tag\n\nPlugins that others made for an app: https://github.com/topics/APP-plugin, such as notes-plugin");
         return Ok(())
     }
     let query = words.iter().filter(|w| !w.starts_with('-')).cloned().collect::<Vec<_>>().join(" ").trim().to_lowercase();
@@ -338,7 +351,7 @@ fn cmd_search(words: &[String]) -> Res {
     }
 
     if rows.is_empty() && templates.is_empty() {
-        put(&format!("No official plugins matching \"{query}\".\nBrowse community plugins: https://github.com/topics/liquid-plugin"));
+        put(&format!("No official plugins matching \"{query}\".\nPlugins that others made for an app: https://github.com/topics/APP-plugin, such as notes-plugin"));
         return Ok(())
     }
     let mut out = vec![];
@@ -800,6 +813,15 @@ fn update_one(folder: &Path, plugin: Option<&str>, look: bool, head_opt: bool, m
     r
 }
 
+/// The commit that `update` would bring to what was made from this one, if that has something for it: the newest release, or the
+/// newest commit when there are none. In a repository of several plugins, only when something in the folder of this one changed.
+pub fn brings(repo: &Path, sub: Option<&str>, commit: &str) -> Option<String> {
+    let target = newest_release_tag(repo).map(|t| t.1).or_else(|| git_in(repo, &["rev-parse", "HEAD"]).ok())?;
+    if git_in(repo, &["merge-base", "--is-ancestor", &target, commit]).is_ok() { return None }
+    let of = |c: &str| git_in(repo, &["rev-parse", "--verify", "-q", &format!("{c}:{}", sub.unwrap_or(""))]).ok();
+    (of(&target) != of(commit)).then_some(target)
+}
+
 pub fn merge_into(app: &Path, plugin: Option<&str>, base: &Path, theirs: &Path, is: &str, news: &str, who: &str, c: &Client) -> Res<String> {
     let about = match plugin {
         None => app::read_settings(app)?,
@@ -819,7 +841,7 @@ pub fn merge_into(app: &Path, plugin: Option<&str>, base: &Path, theirs: &Path, 
         let at_dir = if app_of { find_plugin_dir(of, p).unwrap_or_else(|| of.join("plugins").join(p)) } else { of.into() };
         if !at_dir.exists() { return Err(format!("{} has no plugin {p} any more", is.rsplit_once(' ').map_or(is, |l| l.0))) }
         let theirs_lang = if app_of { Some(text(&app::read_settings(of)?["language"])) } else { None };
-        settle(&at_dir, theirs_lang.as_deref(), &text(&app::read_settings(app)?["language"]), Some(&was))?;
+        settle(&at_dir, theirs_lang.as_deref(), app::read_settings(app)?["language"].as_str().unwrap_or(""), Some(&was))?;      // as `add` did, or they differ
         Ok(at_dir)
     };
     let (base, theirs) = (ready(base)?, ready(theirs)?);

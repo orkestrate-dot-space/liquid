@@ -42,7 +42,7 @@ impl App {
         let parked = std::mem::take(&mut g.parked);
         let (gone, stay): (Vec<_>, Vec<_>) = parked.into_iter().partition(|(c, _)| c.under(key));
         g.parked = stay;
-        for (c, _) in gone { c.stopped.store(true, SeqCst); self.finish(&mut g, &c, Err(STOPPED.into())) }
+        for (c, _) in gone { c.stopped.store(true, SeqCst); self.finish(&mut g, &c, Err(Fail::new(ERR_CANCELLED, STOPPED))) }
         let all: Vec<_> = g.slots.values().map(|s| &s.current).chain(&g.leaving).chain(&g.starting).cloned().collect();
         let mut found = vec![];
         for p in all {
@@ -56,7 +56,7 @@ impl App {
         }
         for c in found {
             if c.job.load(SeqCst) && let Err(e) = g.store.end_job(&c.key, "stopped", &json!(STOPPED)) { eprintln!("liquid: {e}") }
-            c.answer(Err(STOPPED.into()));
+            c.answer(Err(Fail::new(ERR_CANCELLED, STOPPED)));
         }
     }
     /// A program does not want any more what it asked for.
@@ -227,15 +227,15 @@ impl App {
 
     // ------------------------------------------------------------ hooks, events, and observability
 
-    pub(super) fn more(self: &Arc<Self>, p: &Arc<Program>, what: &str, q: &Value, parent: Option<Arc<Call>>, sets_up: bool) -> Res<Value> {
+    pub(super) fn more(self: &Arc<Self>, p: &Arc<Program>, what: &str, q: &Value, parent: Option<Arc<Call>>, sets_up: bool) -> Result<Value, Fail> {
         // Before the first version is there, nobody has joined in and there are no tools to use.
         let opens = self.g().plan.is_none();
         match what {
             "liquid.hook" if opens => Ok(q["value"].clone()),
             "liquid.tools" if opens => Ok(json!([])),
-            "liquid.about" if opens => Err("the app is still starting".into()),
+            "liquid.about" if opens => Err(Fail::new(ERR_NOT_ACTIVE, "the app is still starting")),
             "liquid.hook" => {
-                let name = q["name"].as_str().filter(|n| !n.is_empty()).ok_or("say which moment this is, by a name")?;
+                let name = q["name"].as_str().filter(|n| !n.is_empty()).ok_or_else(|| Fail::new(ERR_INVALID_PARAMS, "say which moment this is, by a name"))?;
                 let full = if name.contains('.') { name.to_string() } else { format!("{}.{name}", p.name) };
                 self.moment(&full, q["value"].clone(), &p.name, parent, sets_up)
             }
@@ -251,17 +251,17 @@ impl App {
     }
 
     /// Passes a value through every plugin that joined in on a moment, in order of name.
-    pub(super) fn moment(self: &Arc<Self>, name: &str, mut value: Value, from: &str, parent: Option<Arc<Call>>, bypass: bool) -> Res<Value> {
+    pub(super) fn moment(self: &Arc<Self>, name: &str, mut value: Value, from: &str, parent: Option<Arc<Call>>, bypass: bool) -> Result<Value, Fail> {
         let joined = self.subscribers("on", name);
         if joined.is_empty() { return Ok(value) }
         let key = { let mut g = self.g(); self.key(&mut g) };
-        let of = Call::inside(key, name, Value::Null, parent.as_ref().map_or(from, |c| &c.from), now(), None, parent.as_ref().map_or(vec![], |c| c.within.clone()), Box::new(|_| ()));
+        let of = Call::inside(key, name, Value::Null, parent.as_ref().map_or(from, |c| &c.from), now(), None, parent.as_ref().map_or(vec![], |c| c.within.clone()), parent.as_ref().and_then(|c| c.by.clone()), Box::new(|_| ()));
         if let Some(c) = &parent { let _ = of.above.set(c.line()); of.early.store(c.early.load(SeqCst), SeqCst) } else { of.early.store(bypass, SeqCst) }
         for p in joined {
             match self.join(&p, "on", &of, json!({ "hook": name, "value": value }), bypass || parent.is_some()) {
                 Ok(Value::Null) => (),
                 Ok(v) => value = v,
-                Err(e) => return Err(format!("{p}.on for {name}: {e}")),
+                Err(e) => return Err(Fail::new(if e.code == ERR_CANCELLED { ERR_CANCELLED } else { ERR_HOOK_REJECTED }, format!("{p}.on for {name}: {e}"))),
             }
         }
         Ok(value)
@@ -277,7 +277,7 @@ impl App {
                 let (me, name, value) = (me.clone(), name.clone(), value.clone());
                 thread::spawn(move || {
                     let key = { let mut g = me.g(); me.key(&mut g) };
-                    let of = Call::inside(key, &name, Value::Null, "liquid", now(), None, vec![], Box::new(|_| ()));
+                    let of = Call::inside(key, &name, Value::Null, "liquid", now(), None, vec![], None, Box::new(|_| ()));
                     if let Err(e) = me.join(&p, "on", &of, json!({ "hook": name, "value": value }), false) {
                         eprintln!("liquid: {p}.on for {name}: {e}");
                     }
@@ -301,13 +301,16 @@ impl App {
                 "instanceId": s.current.instance_id,
                 "pid": s.current.pid,
                 "hash": s.current.hash,
+                "running": lock(&s.current.dead).is_none(),
                 "restarting": s.restarting,
                 "closing": s.closing,
                 "down": s.down,
                 "restarts": s.stops.len(),
                 "activeCalls": lock(&s.current.calls).len(),
             })
-        }).collect();
+        }).chain(g.starting.iter().chain(&g.leaving).map(|p| {
+            json!({ "plugin": p.name, "instanceId": p.instance_id, "pid": p.pid, "hash": p.hash, "running": lock(&p.dead).is_none(), "activeCalls": lock(&p.calls).len() })
+        })).collect();
         let mut calls = vec![];
         for p in g.slots.values().map(|s| &s.current).chain(&g.leaving).chain(&g.starting) {
             for (rpc_id, c) in lock(&p.calls).iter() {
@@ -340,7 +343,7 @@ impl App {
     pub fn connection(&self) -> Option<String> { self.plan().part("connection").map(String::from) }
 
     /// Whether a tool is there for Liquid or for other plugins, and not for agents.
-    fn inward(&self, tool: &Value) -> bool {
+    pub(super) fn inward(&self, tool: &Value) -> bool {
         if tool["internal"] == true { return true }
         let name = text(&tool["name"]);
         let plan = self.plan();

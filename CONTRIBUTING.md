@@ -6,7 +6,7 @@ Liquid is split across two repositories:
   (`tests/`).
 - **[`liquid-plugins`](https://github.com/orkestrate-dot-space/liquid-plugins)**: official language builders
   (`typescript`, `python`, `blood`), core replacers (`storage`, `history`, `http`, `web`, `files`, `pipes`), shared
-  primitives (`handles`, `bus`), templates, and editable CLI command overrides.
+  primitives (`handles`, `bus`), and templates.
 
 Building `liquid` needs only **Rust** (and Git at runtime):
 

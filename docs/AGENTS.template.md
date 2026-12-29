@@ -27,10 +27,10 @@ it.
   artifacts aren't copied into `data/programs/<hash>/`. Use `appDir()` (from `initialize`) to read files outside
   `plugins/`, and `folder()` (`dataDir`) for persistent plugin files. Always log to `stderr`, never `stdout`.
 - **Discover, add, and remove plugins:**
-  - `liquid search <query>` finds official plugins, builders, and templates (community topics: `liquid-plugin`,
-    `liquid-language`, `<app>-plugin`).
-  - `{liquid} add NAME|LINK` installs into `plugins/liquid/<name>/` (official) or `plugins/<name>/` (Git) and
-    auto-loads (pass `--no-load` to inspect first).
+  - `liquid search <query>` finds official plugins, builders, and templates. Plugins that others made for an app have the
+    GitHub topic `<app>-plugin`.
+  - `{liquid} add NAME` puts an official plugin in `plugins/liquid/<name>/` and loads it (pass `--no-load` to inspect
+    first). `{liquid} add LINK` puts one from Git in `plugins/<name>/`, and none of it runs until you load: read it first.
   - `{liquid} remove NAME` removes a plugin and loads (undoable with `{liquid} undo N`).
 - **Verify, inspect, and roll back:**
   - `{liquid} check` builds and validates edits without switching versions.

@@ -5,8 +5,9 @@
 #   curl -fsSL https://github.com/orkestrate-dot-space/liquid/releases/latest/download/install.sh | sh -s -- ann/notes
 #
 # Environment variables:
-#   LIQUID_VERSION=v0.2.0   installs that version instead of the newest
+#   LIQUID_VERSION=v0.3.0   installs that version instead of the newest
 #   LIQUID_BIN=/some/bin    puts liquid there instead of ~/.local/bin
+#   LIQUID_NO_PATH=1        leaves your shell's settings alone
 set -eu
 
 repo="https://github.com/orkestrate-dot-space/liquid"
@@ -14,6 +15,29 @@ bin="${LIQUID_BIN:-$HOME/.local/bin}"
 app="${1:-}"
 
 stop() { echo "liquid: $1" >&2; exit 1; }
+
+# Puts a folder on the PATH of the terminals that are opened from now on.
+add_to_path() {
+  line="export PATH=\"$1:\$PATH\""
+  case "$(basename "${SHELL:-sh}")" in
+    zsh) file="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    # A new terminal on a Mac reads the first of these that is there, and never .bashrc.
+    bash) if [ "$os" = mac ]; then file="$HOME/.bash_profile"; [ -e "$file" ] || file="$HOME/.profile"; else file="$HOME/.bashrc"; fi ;;
+    fish) file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/liquid.fish"; line="set -gx PATH \"$1\" \$PATH" ;;
+    *) file="$HOME/.profile" ;;
+  esac
+  if [ -n "${LIQUID_NO_PATH:-}" ]; then
+    echo "$1 is not on your PATH. Add this to your shell's settings:"
+  elif grep -qsF "$line" "$file" || { mkdir -p "$(dirname "$file")" && printf '\n# Liquid\n%s\n' "$line" >> "$file"; } 2>/dev/null; then
+    echo "$1 is on your PATH in every terminal you open from now on (set in $file). For this one, run:"
+  else
+    echo "$file cannot be written. Add this to your shell's settings:"
+  fi
+  echo "  $line"
+}
+
+# All of it is read before any of it runs.
+main() {
 command -v curl >/dev/null 2>&1 || stop "curl is needed to download Liquid"
 command -v tar >/dev/null 2>&1 || stop "tar is needed to unpack Liquid"
 
@@ -41,22 +65,28 @@ else
   url="$repo/releases/latest/download/liquid-$os-$arch.tar.gz"
 fi
 
-if [ -z "$app" ] || ! command -v liquid >/dev/null 2>&1; then
+had=$(command -v liquid || true)
+if [ -z "$app" ] || [ -z "$had" ]; then
   mkdir -p "$bin"
   echo "Downloading Liquid ($os-$arch)..."
   curl -fsSL --retry 3 "$url" -o "$part/liquid.tar.gz" || stop "could not download $url"
   tar -xzf "$part/liquid.tar.gz" -C "$part"
+  chmod 755 "$part/liquid"
   mv "$part/liquid" "$bin/liquid"
-  chmod 755 "$bin/liquid"
   echo "Installed Liquid in $bin/liquid"
+  had="$bin/liquid"
 fi
 
-export PATH="$bin:$PATH"
-if [ -n "$app" ]; then
-  exec "$bin/liquid" install "$@"
+# Commands of apps go to ~/.local/bin, also when Liquid itself is somewhere else.
+new=
+for d in "$bin" "$HOME/.local/bin"; do
+  case ":$PATH:$new:" in *":$d:"*) ;; *) [ "$d" = "$bin" ] && [ "$had" != "$bin/liquid" ] || new="${new:+$new:}$d" ;; esac
+done
+if [ -n "$app" ]; then PATH="${new:+$new:}$PATH" "$had" install "$@"; fi
+if [ -n "$new" ]; then echo; add_to_path "$new"; fi
+if [ -z "$app" ]; then
+  echo
+  echo "Next: liquid init notes && cd notes && ./notes help"
 fi
-
-case ":$PATH:" in
-  *":$bin:"*) ;;
-  *) echo "Add $bin to your PATH to run \`liquid\` from anywhere." ;;
-esac
+}
+main "$@"

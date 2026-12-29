@@ -3,8 +3,9 @@
 Read this before you install an app or a plugin, or let an agent do it:
 
 - **Apps and plugins can do anything you can do on your computer.** Liquid has no permission system. Install only what
-  you trust. After `add LINK`, none of the plugin's code runs until you load it, so read it first. `install LINK`
-  starts the app at once.
+  you trust. After `add LINK`, none of the plugin's code runs until the app's next `load` or `check`, or its first
+  start if it has never run, so read it first. Adding an official plugin by its name loads the app, and with it
+  whatever else is waiting in its folder; `--no-load` leaves that to you. `install LINK` starts the app at once.
 - **An agent that can run an app's command can change the app.** That is the point of Liquid. Every version is kept,
   with who made it and why, and `undo` takes one back. It cannot take back what the app did elsewhere, such as an
   email it sent.

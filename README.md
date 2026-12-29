@@ -34,10 +34,23 @@ irm https://github.com/orkestrate-dot-space/liquid/releases/latest/download/inst
 ```
 
 This installs a single zero-dependency binary, `~/.local/bin/liquid` (`.local\bin\liquid.exe` in your user folder on
-Windows), and adds that folder to your PATH. You need [Git](https://git-scm.com/downloads) for fetching and updating
-apps and plugins. To update Liquid, run the same line again.
+Windows), and puts that folder on your PATH in every terminal you open from then on. On Mac and Linux it prints the line
+to run for the terminal you are in. To update Liquid, run the same line again.
+
+Liquid itself needs only [Git](https://git-scm.com/downloads), for getting and updating apps and plugins. A plugin needs
+what its language needs:
+
+| For | You need |
+|---|---|
+| the app below (`--template default`), and plugins in Python | [Python 3](https://www.python.org/downloads) |
+| plugins in TypeScript, among them `web`, `storage`, `history`, `http`, `handles` and `bus` | [Bun](https://bun.sh) |
+| plugins in Blood | [Blood](https://github.com/anomalyco/blood) and Clang |
+
+On Windows on Arm, the installer gets the same program as for other computers, which Windows 11 can run.
 
 ## Make your first app
+
+This one is in Python:
 
 ```sh
 liquid init notes --template default
@@ -47,7 +60,7 @@ cd notes
 ./notes call notes.get --key hello
 ```
 
-Or pick a language builder with `liquid init notes --with typescript` (or `python`, `blood`). Connect the app to your
+Or start in TypeScript with `liquid init notes --template typescript`, which needs Bun. Connect the app to your
 agent (`./notes mcp --help` prints the command for Claude Code, Codex and OpenCode) and ask for what you want it to do.
 To change it yourself, edit a plugin under `plugins/` and run:
 
@@ -75,8 +88,9 @@ Add and remove plugins inside an app (official plugins land in `plugins/liquid/<
 `plugins/<name>/`):
 
 ```sh
-./notes add web               # fetches from liquid-plugins and auto-loads (pass --no-load to inspect first)
-./notes add ann/beats         # adds a plugin from GitHub into plugins/beats/
+./notes add web               # needs Bun. Fetches from liquid-plugins and loads it (pass --no-load to look at it first)
+./notes add ann/beats         # adds a plugin from GitHub into plugins/beats/. None of it runs until you load it
+./notes load -m "beats"       # once you have looked at its source
 ./notes remove beats          # removes the plugin and loads (undoable with ./notes undo N)
 ```
 
@@ -101,9 +115,8 @@ People use the app by its name, and never need to know about Liquid. `notes upda
 keeps theirs. `liquid uninstall notes` (or `liquid remove notes`) uninstalls it, after showing what will be deleted.
 
 To help people find your app, add the topic `liquid-app` to its GitHub repository. [Everything with that
-topic](https://github.com/topics/liquid-app) is listed in one place. Give plugins topics like `liquid-plugin`,
-`liquid-language`, or `<app>-plugin`. Anyone can use a topic, so look at an app's or plugin's source before you install
-it.
+topic](https://github.com/topics/liquid-app) is listed in one place. Name the topic of a plugin after the app it is for, such
+as `notes-plugin`. Anyone can use a topic, so look at an app's or plugin's source before you install it.
 
 ## Share a single change
 

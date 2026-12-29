@@ -4,7 +4,7 @@
 //! one line meanwhile, so none falls between the two. History: Liquid gives it every version and reads old ones from it, and
 //! keeps a copy itself, because it has to be able to start the app when that plugin does not work.
 use super::*;
-use crate::store::Part;
+use crate::store::{Part, Snapshot};
 
 pub const PARTS: &[&str] = &["storage", "history", "connection"];
 pub const OF_STATE: &[&str] = &["liquid.read", "liquid.write", "liquid.all", "liquid.keys", "liquid.search"];
@@ -21,12 +21,12 @@ pub struct Keeper { pub plugin: String, home: String, tree: String, pub program:
 pub fn part_of(q: &Value) -> Part {
     Part { from: q["from"].as_str().map(String::from), to: q["to"].as_str().map(String::from), limit: q["limit"].as_f64().map(|n| n as i64), last: q["last"] == true }
 }
-pub fn one_of_each(plugins: &BTreeMap<String, Value>) -> Res {
+pub fn one_of_each(plugins: &BTreeMap<String, Value>, paths: &BTreeMap<String, String>) -> Res {
     for part in PARTS {
         let all: Vec<_> = plugins.iter().filter(|(_, p)| p["replaces"] == *part || p["role"] == *part).collect();
         if all.len() > 1 { return Err(format!("{} all say that they replace {part}. Only one can", all.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" and "))) }
         if let Some((n, p)) = all.first() && *part == "storage" && p["single"] == true {
-            return Err(format!("plugins/{n}/plugin.json: what replaces storage cannot be \"single\", because a new version gets everything from the old one while both run"))
+            return Err(format!("{}/plugin.json: what replaces storage cannot be \"single\", because a new version gets everything from the old one while both run", paths[*n]))
         }
     }
     Ok(())
@@ -41,6 +41,12 @@ fn same(a: &Value, b: &Value) -> bool {
         _ => a == b,
     }
 }
+
+/// Whether a state holds the same, whatever the revisions are.
+pub fn alike(a: &Entries, b: &Entries) -> bool { a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && same(&a.1, &b.1)) }
+
+/// Where a plugin that keeps state has what was saved when a version was left. No plugin has a name that begins like this.
+fn left_at(n: i64) -> String { format!(".snapshots/{n}") }
 
 impl App {
     // ------------------------------------------------------------ one after the other
@@ -57,20 +63,20 @@ impl App {
     }
 
     /// Asks a plugin that stands in for a part of Liquid. What was cut off is asked again: doing it twice gives the same.
-    fn ask_part(&self, plugin: &str, program: Option<&Arc<Program>>, what: &str, input: &Value) -> Res<Value> {
+    fn ask_part(&self, plugin: &str, program: Option<&Arc<Program>>, what: &str, input: &Value) -> Result<Value, Fail> {
         let name = format!("{plugin}.{what}");
         for tries in 1.. {
             let (tell, told) = channel();
             let c = {
                 let mut g = self.g();
-                let c = Call::inside(self.key(&mut g), &name, input.clone(), "liquid", now(), Some(plugin.into()), vec![], Box::new(move |r| { let _ = tell.send(r); }));
+                let c = Call::inside(self.key(&mut g), &name, input.clone(), "liquid", now(), Some(plugin.into()), vec![], None, Box::new(move |r| { let _ = tell.send(r); }));
                 self.deliver(&mut g, c.clone(), program.cloned(), true);
                 c
             };
             match told.recv_timeout(Duration::from_millis(ANSWER_MS)) {
                 Ok(Err(_)) if c.cut.load(SeqCst) && tries < 3 => sleep(200),
-                Ok(r) => return r.map_err(|e| format!("{name}: {e}")),
-                Err(_) => { self.cancel(&c.key); return Err(format!("{name} did not answer within {}", seconds(ANSWER_MS))) }
+                Ok(r) => return r.map_err(|mut f| { f.message = format!("{name}: {}", f.message); f }),
+                Err(_) => { self.cancel(&c.key); return Err(Fail::from(format!("{name} did not answer within {}", seconds(ANSWER_MS)))) }
             }
         }
         unreachable!()
@@ -78,17 +84,17 @@ impl App {
 
     // ------------------------------------------------------------ storage
 
-    fn read_from(&self, k: &Keeper, state: &str, key: &str) -> Res<Value> {
+    fn read_from(&self, k: &Keeper, state: &str, key: &str) -> Result<Value, Fail> {
         let v = self.ask_part(&k.plugin, k.program.as_ref(), "read", &json!({ "state": state, "key": key }))?;
         if v.is_null() { return Ok(v) }
-        let rev = v["rev"].as_i64().filter(|r| *r > 0).ok_or_else(|| format!("{}.read gave {v}. It has to give {{ value, rev }}, where rev is 1 or more and grows with every write, or null", k.plugin))?;
+        let rev = v["rev"].as_i64().filter(|r| *r > 0).ok_or_else(|| Fail::new(ERR_INTERNAL, format!("{}.read gave {v}. It has to give {{ value, rev }}, where rev is 1 or more and grows with every write, or null", k.plugin)))?;
         Ok(json!({ "value": v["value"], "rev": rev }))
     }
-    fn list_from(&self, k: &Keeper, state: &str, part: &Value) -> Res<Entries> {
+    fn list_from(&self, k: &Keeper, state: &str, part: &Value) -> Result<Entries, Fail> {
         let mut q = json!({ "state": state });
         for w in ["from", "to", "limit", "last"] { if !part[w].is_null() { q[w] = part[w].clone() } }
         let v = self.ask_part(&k.plugin, k.program.as_ref(), "list", &q)?;
-        let wrong = || format!("{}.list returned something other than a list of {{ key, value, rev }}", k.plugin);
+        let wrong = || Fail::new(ERR_INTERNAL, format!("{}.list returned something other than a list of {{ key, value, rev }}", k.plugin));
         let mut all: Entries = v.as_array().ok_or_else(wrong)?.iter().map(|e| Some((e["key"].as_str()?.to_string(), e["value"].clone(), e["rev"].as_i64()?))).collect::<Option<_>>().ok_or_else(wrong)?;
         // It may do these itself, which is quicker, or leave them to Liquid.
         let p = part_of(part);
@@ -97,13 +103,22 @@ impl App {
         if let Some(n) = p.limit.and_then(|n| usize::try_from(n).ok()).filter(|n| *n < all.len()) { if p.last { all.drain(..all.len() - n); } else { all.truncate(n) } }
         Ok(all)
     }
-    fn write_to(&self, k: &Keeper, state: &str, key: &str, value: Option<&Value>) -> Res {
+    fn write_to(&self, k: &Keeper, state: &str, key: &str, value: Option<&Value>) -> Result<(), Fail> {
         let q = value.map_or_else(|| json!({ "state": state, "key": key, "remove": true }), |v| json!({ "state": state, "key": key, "value": v }));
         self.ask_part(&k.plugin, k.program.as_ref(), "write", &q).map(|_| ())
     }
 
+    /// Whether what a program saves is taken back when a change does not go in. One that did not go in saves nothing any more, also
+    /// not what it asked for just before.
+    pub(super) fn on_trial(g: &Inner, p: &Arc<Program>) -> Res<bool> {
+        let is_in = |all: &[Arc<Program>]| all.iter().any(|x| Arc::ptr_eq(x, p));
+        if is_in(&g.starting) { return Ok(true) }
+        if p.up.load(SeqCst) || is_in(&g.leaving) || g.slots.get(&p.name).is_some_and(|s| Arc::ptr_eq(&s.current, p)) { return Ok(false) }
+        Err(format!("this version of {} did not go in, so it saves nothing", p.name))
+    }
+
     /// What a plugin asks of its state, in its turn.
-    pub(super) fn state_there(&self, p: &Arc<Program>, what: &str, q: &Value) -> Res<Value> {
+    pub(super) fn state_there(&self, p: &Arc<Program>, what: &str, q: &Value) -> Result<Value, Fail> {
         let word = |k: &str| match &q[k] { Value::Null => String::new(), v => text(v) };
         let (k, name) = {
             let mut g = self.g();
@@ -127,15 +142,19 @@ impl App {
                 let key = word("key");
                 // Nobody else writes in between, because everyone waits for a turn.
                 if let Some(rev) = q["rev"].as_i64() && self.read_from(&k, &name, &key)?["rev"].as_i64().unwrap_or(0) != rev { return Ok(false.into()) }
-                self.g().store.begins(&name)?;
                 let remove = !matches!(&q["remove"], Value::Null | Value::Bool(false));
-                self.write_to(&k, &name, &key, (!remove).then_some(&q["value"]))?;
+                let value = (!remove).then_some(&q["value"]);
+                let trial = Self::on_trial(&self.g(), p)?;
+                if trial { let was = self.read_from(&k, &name, &key)?; self.g().store.note(&name, &key, &was)? }
+                self.g().store.begins(&name)?;
+                self.write_to(&k, &name, &key, value)?;
+                if !trial { self.g().store.renew(&name, &key, value)? }
                 Ok(true.into())
             }
         }
     }
 
-    fn list_in(&self, k: Option<&Keeper>, state: &str) -> Res<Entries> { match k { Some(k) => self.list_from(k, state, &Value::Null), None => self.g().store.all(state) } }
+    fn list_in(&self, k: Option<&Keeper>, state: &str) -> Res<Entries> { match k { Some(k) => Ok(self.list_from(k, state, &Value::Null)?), None => self.g().store.all(state) } }
     /// Makes a state hold exactly these entries, and looks whether it does.
     fn make_hold(&self, k: Option<&Keeper>, state: &str, want: &Entries) -> Res {
         let Some(k) = k else { return self.g().store.set_all(state, want) };
@@ -158,6 +177,8 @@ impl App {
         let was = self.in_turn(move |me| {
             let (from, states) = { let g = me.g(); (g.keeper.clone(), g.store.states()?) };
             for s in &states { me.make_hold(to.as_ref(), s, &me.list_in(from.as_ref(), s)?)? }
+            let left = me.g().store.snapshots()?;
+            for n in left { match me.snapshot_in(from.as_ref(), n)? { Some(all) => me.set_snapshot(to.as_ref(), n, &all)?, None => me.g().store.drop_snapshot(n)? } }
             let mut g = me.g();
             for s in &states { g.store.begins(s)? }
             g.store.set_keeper(to.as_ref().map(|k| (k.plugin.as_str(), k.home.as_str(), k.tree.as_str())))?;
@@ -173,7 +194,17 @@ impl App {
         let mut helper = None;
         if to == To::Open {
             let noted = self.g().store.keeper()?;
-            if noted.as_ref().map(|n| &n.1) == want.as_ref().map(|w| &w.home) { self.g().keeper = want; return Ok(vec![]) }
+            if noted.as_ref().map(|n| &n.1) == want.as_ref().map(|w| &w.home) {
+                // It sets itself up like the others, unless something has to be put back before they do.
+                let first = want.as_ref().and_then(|w| w.program.clone()).filter(|_| self.g().store.trying());
+                if let Some(p) = &first {
+                    self.g().starting.push(p.clone());
+                    p.go(false);
+                    p.started()?;
+                }
+                self.g().keeper = want.map(|w| Keeper { program: first.clone(), ..w });
+                return Ok(first.iter().map(|p| p.name.clone()).collect())
+            }
             // Liquid stopped in the middle of a change, or another version than the last one starts.
             if let Some((plugin, home, tree)) = noted {
                 let p = self.read(&tree).and_then(|old| {
@@ -218,33 +249,95 @@ impl App {
     }
 
     /// `reshape` for state that a plugin keeps.
-    pub(super) fn reshape_there(&self, moves: &[(String, i64, String, Option<i64>)], done: &[Move], undo: &mut Undo, writes: &dyn Fn(&Inner, &str) -> bool) -> Res {
+    pub(super) fn reshape_there(&self, moves: &[(String, i64, String, Option<i64>)], done: &[Move], writes: &dyn Fn(&Inner, &str) -> bool) -> Res {
         for (name, version, _, was) in moves {
             let n = self.g().versions.last().map_or(0, |v| v.n);
             let Some(m) = done.iter().find(|m| m.name == *name) else {
                 // Nothing was in it, so there is nothing to convert.
-                let kept = { let g = self.g(); writes(&g, name) };
-                undo.state.push((name.clone(), None, (!kept).then(Vec::new)));
-                self.g().store.reshaped(n, name, None, &[], *version)?;
+                let mut g = self.g();
+                let kept = writes(&g, name);
+                g.store.note_all(name, (!kept).then_some(&[]))?;
+                g.store.reshaped(n, name, None, &[], *version)?;
                 continue
             };
-            let (state, want) = (name.clone(), m.entries.iter().map(|(k, v)| (k.clone(), v.clone(), 1)).collect::<Entries>());
-            let old = self.entries_of(name)?;
-            undo.state.push((name.clone(), *was, Some(old.clone())));
-            self.in_turn(move |me| { let k = me.g().keeper.clone(); me.make_hold(k.as_ref(), &state, &want) })?;
-            self.g().store.reshaped(n, name, *was, &old, *version)?;
+            let (name, version, was) = (name.clone(), *version, *was);
+            let want = m.entries.iter().map(|(k, v)| (k.clone(), v.clone(), 1)).collect::<Entries>();
+            self.in_turn(move |me| {
+                let k = me.g().keeper.clone();
+                let old = me.list_in(k.as_ref(), &name)?;
+                me.g().store.note_all(&name, Some(&old))?;
+                me.make_hold(k.as_ref(), &name, &want)?;
+                me.g().store.reshaped(n, &name, was, &old, version)
+            })?;
         }
         Ok(())
     }
-    pub(super) fn put_back_there(&self, states: &[(String, Option<i64>, Option<Entries>)]) -> Res {
-        for (name, _, entries) in states {
-            let Some(e) = entries.clone() else { continue };
-            let state = name.clone();
-            self.in_turn(move |me| { let k = me.g().keeper.clone(); me.make_hold(k.as_ref(), &state, &e) })?;
-        }
-        // What runs may have begun one meanwhile, and that is in the first shape.
-        let shapes: Vec<_> = states.iter().map(|(n, shape, entries)| (n.clone(), if entries.is_none() { shape.or(Some(1)) } else { *shape }, None)).collect();
-        self.g().store.put_back(&shapes)
+    /// Makes a state what it was in a snapshot, and says whether it was something else.
+    pub(super) fn make_again(&self, state: &str, want: Entries) -> Res<bool> {
+        let state = state.to_string();
+        self.in_turn(move |me| {
+            let k = me.g().keeper.clone();
+            let has = me.list_in(k.as_ref(), &state)?;
+            if alike(&has, &want) { return Ok(false) }
+            me.g().store.note_all(&state, Some(&has))?;
+            me.make_hold(k.as_ref(), &state, &want)?;
+            Ok(true)
+        })
+    }
+    /// What a change did to saved data before it failed, or before Liquid was killed, is undone. What the running version saved
+    /// meanwhile stays.
+    pub(super) fn take_back(&self) -> Res {
+        if !self.g().store.trying() { return Ok(()) }
+        self.in_turn(move |me| {
+            let k = me.g().keeper.clone();
+            let Some(k) = k else { return me.g().store.take_back(false) };
+            let before = me.g().store.before()?;
+            for (name, b) in before {
+                if b.all {
+                    let want = b.entries.into_iter().filter_map(|(key, v)| Some((key, v?, 1))).collect();
+                    me.make_hold(Some(&k), &name, &want)?;
+                } else { for (key, value) in b.entries { me.write_to(&k, &name, &key, value.as_ref())? } }
+            }
+            me.g().store.take_back(true)
+        }).map_err(|e| format!("What the plugins save could not be put back as it was before a change that did not go in: {e}"))
+    }
+
+    // ------------------------------------------------------------ all that was saved when a version was left
+
+    fn snapshot_in(&self, k: Option<&Keeper>, n: i64) -> Res<Option<Snapshot>> {
+        let Some(k) = k else { return self.g().store.load_snapshot(n) };
+        if !self.g().store.has_snapshot(n)? { return Ok(None) }
+        let v = self.read_from(k, &left_at(n), "all")?;
+        let of = |e: &Value| Some((e[0].as_str()?.to_string(), e[1].clone(), 1));
+        Ok(v["value"].as_object().map(|o| o.iter().map(|(name, all)| (name.clone(), all.as_array().into_iter().flatten().filter_map(of).collect())).collect()))
+    }
+    fn set_snapshot(&self, k: Option<&Keeper>, n: i64, all: &Snapshot) -> Res {
+        let Some(k) = k else { return self.g().store.set_snapshot(n, Some(all)) };
+        let value: Value = all.iter().map(|(name, all)| (name.clone(), all.iter().map(|(key, v, _)| json!([key, v])).collect::<Value>())).collect();
+        if !same(&self.read_from(k, &left_at(n), "all")?["value"], &value) { self.write_to(k, &left_at(n), "all", Some(&value))? }
+        // While a change moves it, what is in the old place is still needed when the change does not go in.
+        if self.g().store.has_snapshot(n)? { Ok(()) } else { self.g().store.set_snapshot(n, None) }
+    }
+    /// Keeps all that is saved now, as it is when version `n` is left. Only the newest are kept.
+    pub(super) fn snapshot(&self, n: i64) -> Res {
+        self.in_turn(move |me| {
+            let k = me.g().keeper.clone();
+            if k.is_some() {
+                let names = me.g().store.states()?;
+                let mut all = Snapshot::new();
+                for name in names { let has = me.list_in(k.as_ref(), &name)?; if !has.is_empty() { all.insert(name, has); } }
+                me.set_snapshot(k.as_ref(), n, &all)?;
+            } else { me.g().store.snapshot_sqlite(n)? }
+            let old: Vec<i64> = me.g().store.snapshots()?.into_iter().filter(|x| *x <= n - crate::store::KEEP_SNAPSHOTS).collect();
+            for o in old {
+                if let Some(k) = &k { me.write_to(k, &left_at(o), "all", None)? }
+                me.g().store.drop_snapshot(o)?;
+            }
+            Ok(())
+        })
+    }
+    pub(super) fn snapshot_of(&self, n: i64) -> Res<Option<Snapshot>> {
+        self.in_turn(move |me| { let k = me.g().keeper.clone(); me.snapshot_in(k.as_ref(), n) })
     }
 
     // ------------------------------------------------------------ history
@@ -257,7 +350,7 @@ impl App {
         for v in &all {
             let tree = self.history.tree_of(&v.commit)?;
             if !has.contains(&v.n) {
-                self.history.in_folder(Some(&tree), |f| self.ask_part(plugin, program, "save", &json!({ "n": v.n, "who": v.who, "why": v.why, "at": v.at, "folder": f })))?;
+                self.history.in_folder(Some(&tree), |f| self.ask_part(plugin, program, "save", &json!({ "n": v.n, "who": v.who, "why": v.why, "at": v.at, "folder": f })).map_err(String::from))?;
             } else if program.is_none() { continue }
             if self.version_from(plugin, program, v.n)? != tree { return Err(format!("{plugin} does not give back version {} as it was given", v.n)) }
         }
