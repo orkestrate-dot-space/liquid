@@ -1947,7 +1947,7 @@ impl App {
     pub fn way_in(self: &Arc<Self>, tool: &str, error: &str, agent: &str, liquid: &str) -> String {
         let (name, plugin, command) = (self.name(), tool.split('.').next().unwrap_or(tool), self.command(liquid));
         let guide = if self.folder().join("AGENTS.md").exists() { format!(" {} says what is where.", self.folder().join("AGENTS.md").display()) } else { String::new() };
-        let all = format!("[This copy of {name} is yours to change, so it can handle this for you: {tool} is in {}.{guide} Then: {command} load -m \"why\". You pick up where you left off, and {command} undo N takes it back.]", self.folder().join(self.plan().at(plugin)).display());
+        let all = format!("[This copy of {name} is yours to change, so it can handle this for you: {tool} is in {}.{guide} Then: {command} load -m \"why\". You pick up where you left off, and {command} undo N takes it back.]", self.folder().join(self.plan().at(plugin)).components().collect::<std::path::PathBuf>().display());
         self.worded("liquid.failed", json!({ "agent": agent, "tool": tool, "error": error, "text": all }), None)
     }
 }
