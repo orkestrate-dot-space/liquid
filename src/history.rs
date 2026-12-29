@@ -39,7 +39,7 @@ impl History {
         c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null").env("LC_ALL", "C")
             .env("GIT_AUTHOR_NAME", who).env("GIT_AUTHOR_EMAIL", "liquid@localhost").env("GIT_COMMITTER_NAME", "liquid").env("GIT_COMMITTER_EMAIL", "liquid@localhost");
         if let Some(f) = folder { c.env("GIT_WORK_TREE", f).env("GIT_INDEX_FILE", self.index(f)); }
-        let o = c.output().map_err(|e| format!("git {}: {e}", args[0]))?;
+        let o = crate::os::output(&mut c).map_err(|e| format!("git {}: {e}", args[0]))?;
         let code = o.status.code().unwrap_or(-1);
         if code != 0 && !fine.contains(&code) {
             let said = String::from_utf8_lossy(if o.stderr.is_empty() { &o.stdout } else { &o.stderr }).trim().to_string();

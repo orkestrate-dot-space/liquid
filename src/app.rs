@@ -636,7 +636,7 @@ impl App {
 
     /// Runs a command to its end. An error begins with how it ended.
     fn done(c: &mut Command, cwd: &Path) -> Res {
-        let mut c = c.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("it does not start)\n{e}"))?;
+        let mut c = os::spawn(c.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("it does not start)\n{e}"))?;
         let (out, err) = (c.stdout.take().unwrap(), c.stderr.take().unwrap());
         let read = |from: Box<dyn std::io::Read + Send>| thread::spawn(move || { let mut all = String::new(); lines(from, |l| { all.push_str(l); all.push('\n') }); all });
         let (out, err) = (read(Box::new(out)), read(Box::new(err)));
@@ -2042,7 +2042,7 @@ impl BuilderSession {
                     let before = hidden();
                     if let Some(first) = build.first() {
                         if !found(first) { return Err(format!("building builder {name} needs {}", crate::util::missing(first))) }
-                        let o = Command::new(os::program(&tmp, first)).args(&build[1..]).current_dir(&tmp).stdin(Stdio::null()).output().map_err(say)?;
+                        let o = os::output(Command::new(os::program(&tmp, first)).args(&build[1..]).current_dir(&tmp)).map_err(say)?;
                         if !o.status.success() {
                             let said = format!("{}\n{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).replace(&format!("{}/", tmp.display()), "");
                             return Err(format!("the builder {name} does not build ({})\n{}", build.join(" "), said.trim()))
@@ -2063,8 +2063,8 @@ impl BuilderSession {
         let run = strings(&manifest["run"]);
         if run.is_empty() { return Err(format!("the plugin.json of {name} has to say how to run it, as in {{\"run\": [\"./{name}\"]}}")) }
         if !found(&run[0]) { return Err(format!("builder {name} needs {}", crate::util::missing(&run[0]))) }
-        let mut child = Command::new(os::program(&dir, &run[0]))
-            .args(&run[1..]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        let mut child = os::spawn(Command::new(os::program(&dir, &run[0]))
+            .args(&run[1..]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()))
             .map_err(|e| format!("the builder {name} does not start: {e}"))?;
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());

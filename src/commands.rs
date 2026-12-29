@@ -77,7 +77,7 @@ pub fn without_password(link: &str) -> String {
 }
 
 pub fn git_in(folder: &Path, args: &[&str]) -> Res<String> {
-    let o = Command::new(os::program(Path::new("."), "git")).args(args).current_dir(folder).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").stdin(Stdio::null()).output().map_err(say)?;
+    let o = os::output(Command::new(os::program(Path::new("."), "git")).args(args).current_dir(folder).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C")).map_err(say)?;
     if o.status.success() { Ok(String::from_utf8_lossy(&o.stdout).trim().into()) } else { Err(format!("git {}: {}", args[0], String::from_utf8_lossy(&o.stderr).trim())) }
 }
 
@@ -85,7 +85,7 @@ pub fn clone_repo(link: &str, to: &Path) -> Res {
     if !found("git") { return Err(format!("this needs {}", crate::util::missing("git"))) }
     let mut c = Command::new(os::program(Path::new("."), "git"));
     c.args(["clone", "--quiet", "--config", "core.autocrlf=false", "--", link]).arg(to).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").stdin(Stdio::null());
-    let o = c.output().map_err(say)?;
+    let o = os::output(&mut c).map_err(say)?;
     if o.status.success() { return Ok(()) }
     let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
     let hint = if said.contains("could not read Username") || said.contains("Authentication failed") {
@@ -631,13 +631,13 @@ fn cmd_run(words: &[String]) -> Res {
             let mut c = Command::new(exe);
             c.arg("--app").arg(&app_dir).env("LIQUID_DATA", &data_dir);
             if let Some(t) = tool { c.arg("call").arg(t).args(rest); } else { c.arg("tools"); }
-            let o = c.output().map_err(say)?;
+            let o = os::output(&mut c).map_err(say)?;
             if !o.status.success() { return Err(String::from_utf8_lossy(&o.stderr).trim().into()) }
             let out = String::from_utf8_lossy(&o.stdout).trim().to_string();
             if tool.is_some() { put(&out) } else { put(&format!("{out}\n\n(Tried without installing. To install: liquid install {target})")) }
             Ok(())
         })();
-        let _ = Command::new(exe).arg("--app").arg(&app_dir).arg("stop").env("LIQUID_DATA", &data_dir).output();
+        let _ = os::output(Command::new(exe).arg("--app").arg(&app_dir).arg("stop").env("LIQUID_DATA", &data_dir));
         let _ = clear(&part);
         return r
     }
@@ -662,7 +662,7 @@ fn cmd_run(words: &[String]) -> Res {
     let mut c = Command::new(exe);
     c.arg("--app").arg(&folder);
     if let Some(t) = tool { c.arg("call").arg(t).args(rest); } else { c.arg("tools"); }
-    let o = c.output().map_err(say)?;
+    let o = os::output(&mut c).map_err(say)?;
     if !o.status.success() { return Err(String::from_utf8_lossy(&o.stderr).trim().into()) }
     put(String::from_utf8_lossy(&o.stdout).trim());
     Ok(())

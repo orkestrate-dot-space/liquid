@@ -1,6 +1,19 @@
 //! All that differs between Linux and Mac on one side and Windows on the other.
 pub use this::*;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+
+/// Starts a program. Every start goes through here, one at a time: a Mac makes a pipe first and marks it as not to be passed on
+/// after that. A program started in between would hold a pipe of another one, and Liquid waits for that pipe to close.
+pub fn spawn(c: &mut Command) -> std::io::Result<Child> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = crate::util::lock(&ONE);
+    c.spawn()
+}
+/// Runs a program to its end, and gives what it wrote.
+pub fn output(c: &mut Command) -> std::io::Result<Output> {
+    spawn(c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?.wait_with_output()
+}
 
 /// Where a command is that was given without a folder.
 pub fn find(cmd: &str) -> Option<PathBuf> {
@@ -10,7 +23,7 @@ pub fn find(cmd: &str) -> Option<PathBuf> {
 /// Windows has a python3 that only offers to get Python from its shop, and Python from python.org is called python there.
 fn real_python() -> Option<PathBuf> {
     let all = || ["python3", "python"].into_iter().flat_map(on_path);
-    all().find(|f| !f.components().any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))).or_else(|| all().find(|f| std::process::Command::new(f).arg("--version").output().is_ok_and(|o| o.status.success())))
+    all().find(|f| !f.components().any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))).or_else(|| all().find(|f| output(Command::new(f).arg("--version")).is_ok_and(|o| o.status.success())))
 }
 fn on_path(cmd: &str) -> impl Iterator<Item = PathBuf> {
     let dirs: Vec<PathBuf> = std::env::var_os("PATH").map_or(vec![], |p| std::env::split_paths(&p).collect());
@@ -110,7 +123,7 @@ exec "$liquid" --as {name} --app "$here" "$@"
     pub fn quiet(_: &mut Command) {}
     /// Makes a process go on when the one that started it ends, and lets what it starts be found.
     pub fn apart(c: &mut Command) { unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); } }
-    pub fn stay(c: &mut Command) -> std::io::Result<Child> { apart(c); c.spawn() }
+    pub fn stay(c: &mut Command) -> std::io::Result<Child> { apart(c); super::spawn(c) }
 
     /// A process and all that it started, also when those made a process group of their own: all share its session.
     pub struct Family(i32);
@@ -147,7 +160,7 @@ exec "$liquid" --as {name} --app "$here" "$@"
     }
     #[cfg(not(target_os = "linux"))]
     fn members(session: i32) -> Vec<i32> {
-        let Ok(o) = Command::new("ps").args(["-A", "-o", "pid=,stat="]).output() else { return vec![] };
+        let Ok(o) = super::output(Command::new("ps").args(["-A", "-o", "pid=,stat="])) else { return vec![] };
         String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| {
             let mut parts = l.split_whitespace();
             let pid: i32 = parts.next()?.parse().ok()?;
@@ -298,7 +311,7 @@ mod this {
         for h in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] { unsafe { SetHandleInformation(h as HANDLE, HANDLE_FLAG_INHERIT, 0); } }
         let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
         // Out of the group of processes that this one ends with, where that is allowed.
-        c.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB).spawn().or_else(|_| c.creation_flags(flags).spawn())
+        super::spawn(c.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB)).or_else(|_| super::spawn(c.creation_flags(flags)))
     }
 
     /// A process and all that it started. They end when Liquid does.

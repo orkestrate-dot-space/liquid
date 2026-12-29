@@ -99,7 +99,7 @@ fn remote(args: &[&str], wait: u64) -> Option<String> {
     c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     if std::env::var_os("GIT_SSH_COMMAND").is_none() { c.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10"); }
     os::quiet(&mut c);
-    let mut p = c.spawn().ok()?;
+    let mut p = os::spawn(&mut c).ok()?;
     // Read meanwhile: a program whose output nobody takes does not end.
     let mut from = p.stdout.take()?;
     let read = thread::spawn(move || { let mut out = String::new(); from.read_to_string(&mut out).map(|_| out) });
