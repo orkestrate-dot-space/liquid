@@ -4,21 +4,25 @@ A Liquid app is a tool that its users' agents can change while they use it. When
 edits the source, loads the change and carries on with its work. It stays connected, and everything the app has saved
 is still there.
 
-    liquid init notes --template default    # or bare `liquid init notes`, or `--with typescript | python | blood`
+    liquid init notes --template default    # or bare `liquid init notes`; add plugins with `--with NAME|LINK,...`
     cd notes
     ./notes help                            # starts the app and lists its tools
     ./notes call notes.save --key hello --text "We chose Rust for its size"
     ./notes call notes.get --key hello
+    ./notes stop                            # stops the app
 
-The default template is in Python and needs Python 3. TypeScript plugins, which most official ones are, need Bun.
+The default template is in Python and needs Python 3. `--template NAME` picks a template from liquid-plugins, while
+`--with PLUGINS` adds official plugins or Git links to the new app (for example `--with typescript` for the TypeScript
+builder). TypeScript plugins, which most official ones are, need Bun.
 
 `liquid init .` turns the folder you are in into an app.
 
-`liquid` builds and runs apps. People use an app by its own name: `init` writes a small script, `notes/notes`, for
-that. Link it into a folder on your PATH and `./notes` works anywhere as `notes`. The app's command has the app's
-tools and Liquid's commands: `notes load`, `notes docs`, `notes undo 3`. If the app has a tool with the same name
-as a command, such as `add`, the tool wins, and Liquid's command is `notes app add`. In the app's folder,
-`liquid COMMAND` does the same, and so does `liquid --app FOLDER COMMAND` from anywhere.
+`liquid` builds and runs apps. People use an app by its own name: `init` creates a small launcher, `notes/notes`, for
+that. `./notes help` starts the app and lists its tools, and `./notes stop` stops it. Link the launcher into a folder on
+your PATH and `./notes` works anywhere as `notes`. The app's command has the app's tools and Liquid's commands:
+`notes load`, `notes docs`, `notes undo 3`. If the app has a tool with the same name as a command, such as `add`, the
+tool wins, and Liquid's command is `notes app add`. In the app's folder, `liquid COMMAND` does the same, and so does
+`liquid --app FOLDER COMMAND` from anywhere.
 
 `notes mcp --help` prints how to connect the app to Claude Code, Codex, OpenCode or another agent.
 

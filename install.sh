@@ -18,6 +18,7 @@ stop() { echo "liquid: $1" >&2; exit 1; }
 
 # Puts a folder on the PATH of the terminals that are opened from now on.
 add_to_path() {
+  quiet="${2:-}"
   line="export PATH=\"$1:\$PATH\""
   case "$(basename "${SHELL:-sh}")" in
     zsh) file="${ZDOTDIR:-$HOME}/.zshrc" ;;
@@ -27,13 +28,13 @@ add_to_path() {
     *) file="$HOME/.profile" ;;
   esac
   if [ -n "${LIQUID_NO_PATH:-}" ]; then
-    echo "$1 is not on your PATH. Add this to your shell's settings:"
+    [ -n "$quiet" ] || echo "$1 is not on your PATH. Add this to your shell's settings:"
   elif grep -qsF "$line" "$file" || { mkdir -p "$(dirname "$file")" && printf '\n# Liquid\n%s\n' "$line" >> "$file"; } 2>/dev/null; then
-    echo "$1 is on your PATH in every terminal you open from now on (set in $file). For this one, run:"
+    [ -n "$quiet" ] || echo "$1 is on your PATH in every terminal you open from now on (set in $file). For this one, run:"
   else
-    echo "$file cannot be written. Add this to your shell's settings:"
+    [ -n "$quiet" ] || echo "$file cannot be written. Add this to your shell's settings:"
   fi
-  echo "  $line"
+  [ -n "$quiet" ] || echo "  $line"
 }
 
 # All of it is read before any of it runs.
@@ -67,14 +68,24 @@ fi
 
 had=$(command -v liquid || true)
 if [ -z "$app" ] || [ -z "$had" ]; then
+  old=
+  if [ -n "$had" ]; then old=$("$had" --version 2>/dev/null || echo unknown); fi
   mkdir -p "$bin"
-  echo "Downloading Liquid ($os-$arch)..."
+  [ -n "$app" ] || echo "Downloading Liquid ($os-$arch)..."
   curl -fsSL --retry 3 "$url" -o "$part/liquid.tar.gz" || stop "could not download $url"
   tar -xzf "$part/liquid.tar.gz" -C "$part"
   chmod 755 "$part/liquid"
   mv "$part/liquid" "$bin/liquid"
-  echo "Installed Liquid in $bin/liquid"
   had="$bin/liquid"
+  if [ -z "$app" ]; then
+    new_version=$("$bin/liquid" --version 2>/dev/null || echo unknown)
+    if [ -n "$old" ]; then
+      echo "Updated liquid $old -> $new_version in $bin/liquid"
+    else
+      echo "Installed liquid $new_version to $bin/liquid"
+      echo "Run 'liquid --help' to get started"
+    fi
+  fi
 fi
 
 # Commands of apps go to ~/.local/bin, also when Liquid itself is somewhere else.
@@ -83,10 +94,8 @@ for d in "$bin" "$HOME/.local/bin"; do
   case ":$PATH:$new:" in *":$d:"*) ;; *) [ "$d" = "$bin" ] && [ "$had" != "$bin/liquid" ] || new="${new:+$new:}$d" ;; esac
 done
 if [ -n "$app" ]; then PATH="${new:+$new:}$PATH" "$had" install "$@"; fi
-if [ -n "$new" ]; then echo; add_to_path "$new"; fi
-if [ -z "$app" ]; then
-  echo
-  echo "Next: liquid init notes && cd notes && ./notes help"
+if [ -n "$new" ]; then
+  if [ -n "$app" ]; then add_to_path "$new" quiet; else echo; add_to_path "$new"; fi
 fi
 }
 main "$@"

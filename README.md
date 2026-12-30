@@ -1,7 +1,6 @@
 # Liquid
 
-Liquid software is never finished. The people who use it keep shaping it, through their agents. Liquid is what you
-make it with.
+Liquid builds small, self-contained apps whose source you and your agents can change while they run.
 
 - **You can change any part of it**, not only its settings. Every app comes with its source and is made of plugins.
   When something is missing or in the way, your agent changes it and gets back to work. Everything the app has saved
@@ -10,9 +9,9 @@ make it with.
 - **It is safe to try things.** A change that doesn't work is refused, and the app carries on as it was. Every version
   is kept, so you can undo any change.
 
-You build an app on Liquid the way you would build one on Electron. Each plugin is a program of its own, speaking
-JSON-RPC 2.0 (`protocolVersion: 2`) over stdio, so you can replace, add or remove one while the others keep running, and
-share it with other people. Run plugins directly in any language, or use optional builder plugins (TypeScript, Python,
+An app is a folder of plugins. Each plugin is a separate program that speaks JSON-RPC 2.0 (`protocolVersion: 2`) over
+stdio, so you can replace, add or remove one while the others keep running, and share it with other people. Run
+plugins directly in any language, or use optional builder plugins (TypeScript, Python,
 [Blood](https://github.com/anomalyco/blood), or [add another language](docs/languages.md)) from
 [liquid-plugins](https://github.com/orkestrate-dot-space/liquid-plugins).
 
@@ -60,9 +59,11 @@ cd notes
 ./notes call notes.get --key hello
 ```
 
-Or start in TypeScript with `liquid init notes --template typescript`, which needs Bun. Connect the app to your
-agent (`./notes mcp --help` prints the command for Claude Code, Codex and OpenCode) and ask for what you want it to do.
-To change it yourself, edit a plugin under `plugins/` and run:
+`liquid init` creates a `notes/notes` launcher: `./notes help` starts the app and lists its tools, and `./notes stop`
+stops it. Or add the TypeScript builder with `liquid init notes --with typescript` (combine it with `--template NAME`
+to start from a template too), which needs Bun. Connect the app to your agent (`./notes mcp --help` prints the command
+for Claude Code, Codex and OpenCode) and ask for what you want it to do. To change it yourself, edit a plugin under
+`plugins/` and run:
 
 ```sh
 ./notes load -m "what I changed"

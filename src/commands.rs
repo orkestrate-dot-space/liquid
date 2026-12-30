@@ -304,7 +304,7 @@ pub fn run_native(word: &str, raw_words: &[String], folder: Option<&Path>, me: &
 
 fn cmd_search(words: &[String]) -> Res {
     if words.iter().any(|w| w == "--help" || w == "-h") {
-        put("search: search official plugins and templates in liquid-plugins.\n\n  liquid search           list all official plugins and templates\n  liquid search QUERY     filter by name, kind, description, or tag\n\nPlugins that others made for an app: https://github.com/topics/APP-plugin, such as notes-plugin");
+        put("search: search official plugins and templates in liquid-plugins.\n\n  liquid search           list all official plugins and templates\n  liquid search QUERY     filter by name, kind, description, or tag\n\nPlugins that others made for an app: https://github.com/topics/notes-plugin (replace notes with the app's name)");
         return Ok(())
     }
     let query = words.iter().filter(|w| !w.starts_with('-')).cloned().collect::<Vec<_>>().join(" ").trim().to_lowercase();
@@ -351,7 +351,7 @@ fn cmd_search(words: &[String]) -> Res {
     }
 
     if rows.is_empty() && templates.is_empty() {
-        put(&format!("No official plugins matching \"{query}\".\nPlugins that others made for an app: https://github.com/topics/APP-plugin, such as notes-plugin"));
+        put(&format!("No official plugins matching \"{query}\".\nPlugins that others made for an app: https://github.com/topics/notes-plugin (replace notes with the app's name)"));
         return Ok(())
     }
     let mut out = vec![];
@@ -424,7 +424,7 @@ fn installed_msg(folder: &Path, name: &str, more: &str) {
 
 fn cmd_install(words: &mut Vec<String>) -> Res {
     if words.iter().any(|w| w == "--help" || w == "-h") {
-        put("install: get an app from its Git link, or register the app in this folder.\n\n  liquid install LINK [--as NAME]   fetch an app from Git, start it, and link its command\n  liquid install [--as NAME]        use the app in this folder by its name");
+        put("install: get an app from its Git link, or register the app in this folder.\n\n  liquid install LINK [--as NAME]   fetch an app from Git, start it, and link its command\n  liquid install [--as NAME]        use the app in this folder by its name\n\nTo make a new app instead: liquid init FOLDER [--template NAME]");
         return Ok(())
     }
     let called = take_opt(words, &["--as"])?;
@@ -731,9 +731,9 @@ fn cmd_update(words: &mut Vec<String>, folder: &Path, me: &str, who: &str) -> Re
     };
     if all.is_empty() {
         let cloned = if folder.join(".git").exists() {
-            git_in(folder, &["remote", "get-url", "origin"]).ok().filter(|l| !l.is_empty()).map(|l| format!(". Its folder is a Git clone of {}. To get what is new: `git pull` in {}, then: {me} load -m \"why\"", without_password(&l), folder.display())).unwrap_or_default()
+            git_in(folder, &["remote", "get-url", "origin"]).ok().filter(|l| !l.is_empty()).map(|l| format!(" Its folder is a Git clone of {}. To get what is new: `git pull` in {}, then: {me} load -m \"why\"", without_password(&l), folder.display())).unwrap_or_default()
         } else { String::new() };
-        return Err(format!("{app_name} did not come from someone else, and neither did any of its plugins, so there is nothing to update from{cloned}"))
+        return Err(format!("{app_name} did not come from someone else, and neither did any of its plugins, so there is nothing to update from.{cloned}"))
     }
     let data = place::of(folder, true)?.data;
     let c = Client::connect(folder, &data, |_| ())?;

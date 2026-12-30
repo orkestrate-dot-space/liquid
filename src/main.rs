@@ -57,15 +57,11 @@ Changing it
   liquid undo N                reverse what version N changed, and keep everything after it
   liquid back N                return the whole app to version N
   liquid copy NAME             get your own folder with the running version, to edit while others change the app too
-  liquid add LINK [NAME]       add a Git plugin into plugins/<name>/ (supports #subpath, @version, --head). It runs after `load`
-  liquid add [NAME]            add an official plugin into plugins/liquid/<name>/ and load it (NAME@COMMIT for that version, --no-load to look first),
-                               or list those there are
   liquid remove PLUGIN         remove a plugin and load (undoable with `undo N`)
   liquid ... -g                any of these for what is on this computer and not in one app, such as `liquid undo 3 -g`.
                                A tool of a -g plugin named like a command takes its place in every app; --original or `app CMD` uses Liquid's own
 
 Taking in other people's changes
-  liquid update [PLUGIN]       get the latest release tag from the maker and keep your own changes (--head for HEAD, --dry-run to preview)
   liquid show LINK [WHICH]     what someone changed in their copy of this app. None of it runs
   liquid apply LINK [WHICH]    merge it into yours. WHICH is one commit, branch or pull request ref, instead of everything
   liquid apply FILE            the same with a patch file. Use - to read it from standard input
@@ -80,6 +76,18 @@ Managing it
 The app is the one in the nearest folder with a liquid.json, or in --app FOLDER. --who NAME records who makes a change.
 With undo and back, --restore-state also restores saved state from that version.
 How to write an app: liquid docs";
+
+const INIT_HELP: &str = "init: make a new self-contained Liquid app.
+
+  liquid init FOLDER [--name NAME] [--template NAME] [--with PLUGINS]   make an app in FOLDER. Use . for the folder you are in
+  liquid init FOLDER --language NAME                                    start from an installed language builder
+
+  --name NAME      set the app's name and its command name
+  --template NAME  start from a template in liquid-plugins
+  --with PLUGINS   add official plugin names or Git links, separated by commas
+  --language NAME  use a language builder you have installed
+
+`liquid init` writes a launcher, <app>/<app>, in the app's folder.";
 
 struct Args(Vec<String>);
 impl Args {
@@ -752,8 +760,11 @@ fn run() -> Res {
             dispatch_command(word, &args.0, None, "liquid", &who, original)
         };
         match what.as_str() {
-            _ if help || about => { put(HELP); return Ok(()) }
             "--version" => { put(env!("CARGO_PKG_VERSION")); return Ok(()) }
+            "init" if about => { put(INIT_HELP); return Ok(()) }
+            "install" if about => return global_cmd("install", &mut args),
+            "list" | "ls" if about && !everywhere && place.is_none() => return global_cmd("list", &mut args),
+            _ if help || about => { put(HELP); return Ok(()) }
             "list" | "ls" if !everywhere && place.is_none() => return global_cmd("list", &mut args),
             "search" => return global_cmd("search", &mut args),
             "add" if everywhere && args.first().is_some_and(is_link) => {

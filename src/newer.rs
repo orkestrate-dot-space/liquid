@@ -119,7 +119,7 @@ pub fn words(app: &Arc<App>, new: &[Option<String>], command: &str) -> Value {
     if new.is_empty() { return Value::Null }
     let name = text(&app.setting("name"));
     let what: Vec<String> = new.iter().map(|p| match p { None => format!("There is a newer {name}: {command} update"), Some(p) => format!("There is a newer version of the plugin {p}: {command} update {p}") }).collect();
-    let all = format!("{}\nThat keeps what was changed here, and can be undone. Nothing changes until someone does it, and this is said once.", what.join("\n"));
+    let all = format!("{}\nThat keeps what was changed here, and can be undone. Nothing changes until someone runs it. This note is shown once.", what.join("\n"));
     app.worded("liquid.newer", json!({ "text": all }), None).into()
 }
 
