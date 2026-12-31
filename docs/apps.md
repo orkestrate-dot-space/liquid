@@ -11,7 +11,7 @@ is still there.
     ./notes call notes.get --key hello
     ./notes stop                            # stops the app
 
-The default template is in Python and needs Python 3. `--template NAME` picks a template from liquid-plugins, while
+The `default` template is in Python and needs Python 3. `--template NAME` picks a template from liquid-plugins, while
 `--with PLUGINS` adds official plugins or Git links to the new app (for example `--with typescript` for the TypeScript
 builder). TypeScript plugins, which most official ones are, need Bun.
 

@@ -53,7 +53,7 @@ try {
   # Commands of apps go to ~\.local\bin, also when Liquid itself is somewhere else.
   $dirs = @()
   foreach ($candidate in @($bin, (Join-Path $env:USERPROFILE '.local\bin'))) {
-    if (-not ($dirs | Where-Object { & $norm $_ -ieq (& $norm $candidate) })) { $dirs += $candidate }
+    if (-not ($dirs | Where-Object { (& $norm $_) -ieq (& $norm $candidate) })) { $dirs += $candidate }
   }
   foreach ($d in $dirs) {
     if (-not $env:LIQUID_NO_PATH) {
