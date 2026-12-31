@@ -736,12 +736,14 @@ fn in_short(news: &[String]) -> String {
 fn cmd_update(words: &mut Vec<String>, folder: &Path, me: &str, who: &str) -> Res {
     let look = take_flag(words, "--dry-run");
     let head_opt = take_flag(words, "--head");
+    let abort = take_flag(words, "--abort") | take_flag(words, "--discard");
     if words.len() > 1 || words.first().is_some_and(|w| w.starts_with('-')) {
-        return Err("update takes the name of one plugin, or none, --dry-run, and --head".into())
+        return Err("update takes the name of one plugin, or none, --dry-run, --head, and --abort".into())
     }
     let plugin = words.first().map(String::as_str);
     let settings = app::read_settings(folder)?;
     let app_name = text(&settings["name"]);
+    if abort { put(&discard_updates(folder, plugin, &app_name)?); return Ok(()) }
     let all: Vec<Option<String>> = match plugin {
         Some(p) => vec![Some(p.into())],
         None if settings["from"].is_string() => vec![None],
@@ -766,6 +768,24 @@ fn cmd_update(words: &mut Vec<String>, folder: &Path, me: &str, who: &str) -> Re
     }
     put(&said.join("\n"));
     Ok(())
+}
+
+/// Removes the folders in which updates that did not go together with the changes made here wait to be put right.
+/// What the running app noted about such a folder counts for nothing once it is gone, and is replaced by the next one.
+fn discard_updates(folder: &Path, plugin: Option<&str>, app_name: &str) -> Res<String> {
+    let copies = place::of(folder, false)?.data.join("copies");
+    let only = plugin.map(|p| format!("update-{}", p.replace('/', "_")));
+    let mut gone = vec![];
+    for e in fs::read_dir(&copies).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("update-") || only.as_ref().is_some_and(|o| *o != name) { continue }
+        let path = e.path();
+        let removed = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        removed.map_err(at(&path))?;
+        gone.push(path.display().to_string());
+    }
+    Ok(if gone.is_empty() { format!("{app_name} has no unfinished update{}.", plugin.map_or(String::new(), |p| format!(" of {p}"))) }
+        else { format!("Discarded the unfinished update in {}. What runs has not changed.", gone.join(", ")) })
 }
 
 fn update_one(folder: &Path, plugin: Option<&str>, look: bool, head_opt: bool, me: &str, who: &str, c: &Client) -> Res<String> {

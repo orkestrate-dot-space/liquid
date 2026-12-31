@@ -33,7 +33,8 @@ const HELP: &str = "liquid: builds and runs apps, and lets you change them while
   liquid add APP NAME|LINK [--no-load]    put a plugin in an app. An official one, by NAME, is loaded at once;
                                           one from a LINK runs after you load it. In the app's folder: liquid add NAME|LINK
   liquid add -g NAME|LINK                 put a plugin in Liquid itself, for every app
-  liquid update APP [PLUGIN]              get the latest release tag and keep your own changes (--head for HEAD, --dry-run to preview)
+  liquid update APP [PLUGIN]              get the latest release tag and keep your own changes (--head for HEAD, --dry-run to preview,
+                                          --abort to discard one that was not finished)
   liquid init FOLDER [--name NAME] [--template NAME] [--with PLUGINS]  make a self-contained app. Use . for the folder you are in
   liquid docs [NAME]                      how to write apps and plugins
   liquid remove NAME                      remove an app and all its data (in an app's folder, NAME is a plugin of that app)
@@ -916,7 +917,13 @@ fn run() -> Res {
         "status" => {
             let live = args.flag("--live");
             let Some(c) = Client::open(&data, Box::new(|_| ())) else { put(&format!("{name} is not running.{}", if data.exists() { format!(" ({})", data.display()) } else { String::new() })); return Ok(()) };
-            print(&c.ask(if live { "inspect" } else { "status" }, nothing())?);
+            let said = c.ask(if live { "inspect" } else { "status" }, nothing())?;
+            print(&said);
+            // One that was started before Liquid was updated goes on with the Liquid it began with. An older one does not say which.
+            let runs = if live { c.ask("status", nothing()).ok().map(|s| s["liquid"].clone()) } else { Some(said["liquid"].clone()) };
+            if let Some(runs) = runs && runs.as_str() != Some(env!("CARGO_PKG_VERSION")) {
+                eprintln!("[{name} still runs on {}. `{me} stop`, and its next call starts it on the installed Liquid {}.]", runs.as_str().map_or("an older Liquid".into(), |v| format!("Liquid {v}")), env!("CARGO_PKG_VERSION"));
+            }
             return Ok(())
         }
         _ => (),

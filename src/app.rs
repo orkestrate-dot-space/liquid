@@ -810,10 +810,12 @@ impl App {
             let gone: Vec<String> = lock(&runs.uses).iter().filter(|u| g.owners.iter().any(|o| o.0 == **u && !g.slots.get(&o.1).is_some_and(|s| s.current.live(u))) && !owners.iter().any(|o| o.0 == **u)).cloned().collect();
             if let Some(has) = &*lock(&runs.joins) {
                 let file = format!("{}/plugin.json", p.at);
-                for when in ["before", "after"] {
+                for when in ["before", "after", "on"] {
                     let says = !strings(&plan.plugins[&p.name]["joins"][when]).is_empty();
-                    if says && !has.iter().any(|h| h == when) { return Err(format!("{file} joins in {when} a tool, but the plugin has no function {when}()")) }
-                    if !says && has.iter().any(|h| h == when) { return Err(format!("the plugin {} has a function {when}(), which is for joining in on tools, and {file} does not say which: {{\"joins\": {{\"{when}\": [\"notes.save\"]}}}}. If it is a tool, give it another name", p.name)) }
+                    let (what, example) = if when == "on" { ("moments", "notes.saving") } else { ("tools", "notes.save") };
+                    // The runners say only before and after (TypeScript, Python), so a missing on() cannot be told from one they do not report.
+                    if says && when != "on" && !has.iter().any(|h| h == when) { return Err(format!("{file} joins in {when} a tool, but the plugin has no function {when}()")) }
+                    if !says && has.iter().any(|h| h == when) { return Err(format!("the plugin {} has a function {when}(), which is for joining in on {what}, and {file} does not say which: {{\"joins\": {{\"{when}\": [\"{example}\"]}}}}. If it is a tool, give it another name", p.name)) }
                 }
             }
             if !gone.is_empty() { return Err(format!("the plugin {} uses {}, which would be gone. Keep it, or change {} in the same load", p.name, gone.join(", "), p.at)) }
@@ -1788,7 +1790,7 @@ impl App {
                 Err(e) => format!("Both together could not be put in {}: {e}", copy.display()),
             })
         };
-        if self.unfinished_in(&copy)? { return Err(format!("{} holds an update that was not finished. Load that folder, or remove it", copy.display())) }
+        if self.unfinished_in(&copy)? { return Err(format!("{} holds an update that was not finished. Load that folder, or discard it: {} update{} --abort", copy.display(), self.command_for(&crate::own::command(), "update"), plugin.map_or(String::new(), |p| format!(" {p}")))) }
         if !conflicts.is_empty() { return Err(aside(format!("{what} was changed here and by its maker in the same places: {}. {}", conflicts.join(", "), both_sides(&conflicts, "yours", "the maker's")))) }
         let commit = self.history.commit(&tree, &[&last.commit], who, &why)?;
         let mut done = self.become_(&commit, who, &why, began, false, None, true).map_err(|e| aside(format!("{what} has a newer version, and it does not work together with what was changed here:\n{e}")))?;
@@ -1854,7 +1856,24 @@ impl App {
         let old: Vec<_> = self.g().leaving.iter().flat_map(|p| lock(&p.calls).values().map(|c| format!("{} ({} so far)", c.target, seconds(now().saturating_sub(c.since)))).collect::<Vec<_>>()).collect();
         if !old.is_empty() { out.push(format!("Still finishing on the version before: {}. New calls get the new version.", old.join(", "))) }
         if last.is_some() { out.push(format!("To undo only this change: {} undo {}", self.says("undo"), v.n)) }
+        if let Some(w) = self.shadowed() { out.push(w) }
         Ok(Loaded { n: v.n, text: out.join("\n") })
+    }
+
+    /// Which of Liquid's own commands a tool takes the place of, typed after the app's name, and how to reach Liquid's.
+    fn shadowed(&self) -> Option<String> {
+        const OWN: &[&str] = &["load", "check", "undo", "back", "status", "stop", "list", "ls", "update", "add", "remove", "uninstall", "log", "docs", "mcp", "show", "apply", "history", "versions", "help"];
+        let global = crate::own::is_global(&self.folder());
+        // Without its own command, an app's tools are reached only with `call`. A -g tool never takes the place of help, mcp, stop, status or log.
+        if !global && script(&self.folder(), &self.name()).is_none() { return None }
+        let tools = self.tools();
+        let short = crate::input::short_names(&crate::input::names_of(&tools), ".");
+        let mut hit: Vec<(String, &str)> = short.iter().filter_map(|(full, s)| OWN.iter().find(|w| **w == s.as_str()).map(|w| (full.clone(), *w)))
+            .filter(|(_, w)| !global || !["help", "mcp", "stop", "status", "log"].contains(w)).collect();
+        if hit.is_empty() { return None }
+        hit.sort();
+        let said = hit.iter().map(|(t, w)| if global { format!("{t} takes the place of `{w}`") } else { format!("{t} takes the place of `{w}` (Liquid's own: {} {w})", self.says(w)) }).collect::<Vec<_>>().join(", ");
+        Some(if global { format!("Warning: in every app, {said}. Liquid's own: `APP app CMD`, or --original with update, remove, uninstall, list and apply.") } else { format!("Warning: {said}.") })
     }
 
     fn sync(&self, folder: &Path, commit: &str) -> Res {
