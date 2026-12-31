@@ -11,7 +11,7 @@ says() { grep -qF -- "$1" out || { echo "MISSING: $1"; cat out; exit 1; }; echo 
 # 1. Install Liquid with zero external runtime (no Bun installed).
 "${clean[@]}" bash -c "curl -fsSL '$from/install.sh' | sh" > out 2>&1 || { cat out; exit 1; }
 cat out
-says 'Installed Liquid'
+says 'Installed liquid'
 [ ! -e "$home/.bun" ] || { echo 'Bun should not be installed'; exit 1; }
 
 # What someone gets who opens a new terminal afterwards, with nothing else done. On a Mac that is a login shell, which reads
@@ -36,7 +36,7 @@ run "liquid init hello && cd hello && ./hello hi && ./hello stop"; says 'hello w
 
 # 3. Re-running installer upgrades cleanly in place.
 "${clean[@]}" bash -c "curl -fsSL '$from/install.sh' | sh" > out 2>&1 || { cat out; exit 1; }
-says 'Installed Liquid'
+says 'Updated liquid'
 [ "$(grep -c '.local/bin' "$home/$settings")" = 1 ] || { echo 'the PATH was added twice'; cat "$home/$settings"; exit 1; }
 
 # 4. Someone without Liquid installs the shared Git app directly via install.sh.

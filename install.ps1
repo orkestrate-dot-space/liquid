@@ -15,6 +15,17 @@ $has = { param($c) [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 $norm = { param($p) [Environment]::ExpandEnvironmentVariables([string]$p).Trim().TrimEnd('\') }
 $exe = Join-Path $bin 'liquid.exe'
 $hadLiquid = & $has liquid
+$old = $null
+if ($hadLiquid) {
+  try { $old = (& liquid --version 2>$null | Out-String).Trim() } catch { $old = 'unknown' }
+}
+# Liquid before 0.4.0 needs replacing before it can install an app.
+$oldTooOld = $false
+if ($old -match '^(\d+)\.(\d+)') {
+  $oldMajor = [int]$Matches[1]
+  $oldMinor = [int]$Matches[2]
+  if ($oldMajor -eq 0 -and $oldMinor -lt 4) { $oldTooOld = $true }
+}
 
 # There is one build for Windows. Windows 11 on Arm runs it too.
 $arch = 'x64'
@@ -23,11 +34,7 @@ $url = if ($env:LIQUID_FROM) { "$($env:LIQUID_FROM)/liquid-windows-$arch.zip" } 
 $part = Join-Path ([System.IO.Path]::GetTempPath()) "liquid-install-$PID"
 New-Item -ItemType Directory -Force -Path $part | Out-Null
 try {
-  if (-not $app -or -not $hadLiquid) {
-    $old = $null
-    if ($hadLiquid) {
-      try { $old = (& liquid --version 2>$null | Out-String).Trim() } catch { $old = 'unknown' }
-    }
+  if (-not $app -or -not $hadLiquid -or $oldTooOld) {
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
     if (-not $app) { Write-Output "Downloading Liquid (windows-$arch)..." }
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $part 'liquid.zip')

@@ -18,10 +18,11 @@ Read this before you install an app or a plugin, or let an agent do it:
 - **Prebuilt programs are trusted.** If an app comes with programs built by its maker, Liquid uses them when they
   claim to match the source beside them. It does not verify that claim.
 - **What Liquid contacts by itself.** While an app runs, it checks once a day whether the repositories that the app
-  and its plugins came from have something newer. Some `liquid` commands, such as `list` and `init`, check GitHub for
-  a newer Liquid when you type them in a terminal, at most once a day. Both use `git ls-remote` and send nothing about
-  you or your apps. `LIQUID_NO_UPDATE_NOTIFIER=1` turns both off. Installing, building and updating download what they
-  need.
+  and its plugins came from have something newer. It uses `git ls-remote` and, when a repository has changed, also
+  makes a bare filtered clone (`git clone --bare --filter=blob:none`, without file contents) to compare commits. Some
+  `liquid` commands, such as `list` and `init`, check GitHub for a newer Liquid when you type them in a terminal, at
+  most once a day, with `git ls-remote`. These requests send nothing about you or your apps.
+  `LIQUID_NO_UPDATE_NOTIFIER=1` turns both off. Installing, building and updating download what they need.
 
 ## Reporting a vulnerability
 

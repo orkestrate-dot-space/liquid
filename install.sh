@@ -67,9 +67,21 @@ else
 fi
 
 had=$(command -v liquid || true)
-if [ -z "$app" ] || [ -z "$had" ]; then
-  old=
-  if [ -n "$had" ]; then old=$("$had" --version 2>/dev/null || echo unknown); fi
+old=
+if [ -n "$had" ]; then old=$("$had" --version 2>/dev/null || echo unknown); fi
+# Liquid before 0.4.0 needs replacing before it can install an app.
+old_too_old=
+case "$old" in
+  0.*)
+    old_minor=${old#0.}
+    old_minor=${old_minor%%.*}
+    case "$old_minor" in
+      ''|*[!0-9]*) ;;
+      *) if [ "$old_minor" -lt 4 ]; then old_too_old=1; fi ;;
+    esac
+    ;;
+esac
+if [ -z "$app" ] || [ -z "$had" ] || [ -n "$old_too_old" ]; then
   mkdir -p "$bin"
   [ -n "$app" ] || echo "Downloading Liquid ($os-$arch)..."
   curl -fsSL --retry 3 "$url" -o "$part/liquid.tar.gz" || stop "could not download $url"
@@ -91,7 +103,7 @@ fi
 # Commands of apps go to ~/.local/bin, also when Liquid itself is somewhere else.
 new=
 for d in "$bin" "$HOME/.local/bin"; do
-  case ":$PATH:$new:" in *":$d:"*) ;; *) [ "$d" = "$bin" ] && [ "$had" != "$bin/liquid" ] || new="${new:+$new:}$d" ;; esac
+  case ":$PATH:$new:" in *":$d:"*) ;; *) new="${new:+$new:}$d" ;; esac
 done
 if [ -n "$app" ]; then PATH="${new:+$new:}$PATH" "$had" install "$@"; fi
 if [ -n "$new" ]; then

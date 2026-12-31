@@ -36,8 +36,8 @@ This installs a single zero-dependency binary, `~/.local/bin/liquid` (`.local\bi
 Windows), and puts that folder on your PATH in every terminal you open from then on. On Mac and Linux it prints the line
 to run for the terminal you are in. To update Liquid, run the same line again.
 
-Liquid itself needs only [Git](https://git-scm.com/downloads), for getting and updating apps and plugins. A plugin needs
-what its language needs:
+Liquid itself needs only [Git](https://git-scm.com/downloads), for getting and updating apps and plugins, and `curl`
+and `tar` to run the installer on Mac and Linux. A plugin needs what its language needs:
 
 | For | You need |
 |---|---|
