@@ -123,11 +123,26 @@ pub fn fetch(raw_link: &str, to: &Path, use_head: bool) -> Res {
 
 // ------------------------------------------------------------ shared helpers
 
+/// The apps on this computer. Not the global app (`-g`), which holds the plugins of Liquid itself and is no app to remove.
 pub fn known_apps() -> Vec<(PathBuf, Value)> {
     fs::read_dir(own::data_root()).into_iter().flatten().flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| Some((e.path(), place::about(&e.path())?)))
+        .filter(|(_, a)| !own::is_global(Path::new(&text(&a["folder"]))))
         .collect()
+}
+
+/// `LINK@v#sub` -> `LINK#sub`: where something came from, whatever version of it was asked for.
+fn unpinned(link: &str) -> String {
+    let (base, sub) = split_subpath(link);
+    let plain = versioned(base).0;
+    match sub { Some(s) => format!("{plain}#{s}"), None => plain.into() }
+}
+
+/// What `from` says a link is: without a password, and with the `@version` it was asked for, so that `update` keeps to it.
+pub fn from_of(base_link: &str, sub: Option<&str>) -> String {
+    let (plain, pin) = versioned(base_link);
+    format!("{}{}{}", without_password(plain), pin.map_or(String::new(), |v| format!("@{v}")), sub.map_or(String::new(), |s| format!("#{s}")))
 }
 
 /// Recursively discovers plugins under `app/plugins/`, mirroring `app.rs` (stops inside dirs with `plugin.json` or leaf dirs).
@@ -382,19 +397,21 @@ fn cmd_list(words: &[String], folder: Option<&Path>) -> Res {
         put(&listed(app).join("\n"));
         return Ok(())
     }
-    let mut all: Vec<(String, String, bool, String)> = fs::read_dir(own::data_root()).into_iter().flatten().flatten().filter_map(|e| {
-        let about = place::about(&e.path()).filter(|a| a["version"].is_number())?;
+    // An app that was made with `init` but never started has no version yet: it is listed too, as "new".
+    let mut all: Vec<(String, String, &str, String)> = fs::read_dir(own::data_root()).into_iter().flatten().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).filter_map(|e| {
+        let about = place::about(&e.path())?;
         let folder = text(&about["folder"]);
-        if own::is_global(Path::new(&folder)) { return None }
+        if folder.is_empty() || own::is_global(Path::new(&folder)) { return None }
         let runs = Client::open(&e.path(), Box::new(|_| ())).map(|c| c.close()).is_some();
-        (runs || Path::new(&folder).join("liquid.json").exists()).then(|| (text(&about["name"]), about["version"].to_string(), runs, folder))
+        let (version, status) = match about["version"].as_i64() { Some(v) => (v.to_string(), if runs { "running" } else { "stopped" }), None => ("-".into(), if runs { "running" } else { "new" }) };
+        (runs || Path::new(&folder).join("liquid.json").exists()).then(|| (text(&about["name"]), version, status, folder))
     }).collect();
     all.sort_by(|a, b| (&a.0, &a.3).cmp(&(&b.0, &b.3)));
     let wide = all.iter().map(|a| a.0.len()).max().unwrap_or(0).max(4);
     let row = |name: &str, version: &str, status: &str, folder: &str| format!("{name:wide$}  {version:>7}  {status:7}  {folder}");
     let mut out = vec![];
     if all.is_empty() { out.push("No apps yet.".into()) } else { out.push(row("NAME", "VERSION", "STATUS", "FOLDER")) }
-    out.extend(all.iter().map(|a| row(&a.0, &a.1, if a.2 { "running" } else { "stopped" }, &a.3)));
+    out.extend(all.iter().map(|a| row(&a.0, &a.1, a.2, &a.3)));
     let mine = listed(&own::global());
     if !mine.is_empty() { out.push(format!("\nFor every app (`liquid add NAME` puts one in an app):\n{}\n", mine.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"))) }
     out.push(format!("(Listed from {}; apps run with LIQUID_DATA elsewhere are not seen.)", own::data_root().display()));
@@ -462,7 +479,7 @@ fn cmd_install(words: &mut Vec<String>) -> Res {
                 format!("{link} is not a Liquid app: there is no liquid.json at its top")
             })
         }
-        let from_clean = without_password(&match sub { Some(s) => format!("{}#{s}", versioned(base_link).0), None => versioned(base_link).0.into() });
+        let from_clean = from_of(base_link, sub);
         if let Some(c) = called.as_deref() { call_it(&src, c)? }
         let name = text(&app::read_settings(&src)?["name"]);
         if name == "liquid" { return Err(format!("{link} is an app called liquid, and that is what holds the plugins of this computer. Its maker has to give it another name")) }
@@ -470,7 +487,7 @@ fn cmd_install(words: &mut Vec<String>) -> Res {
         let to = apps.join(&name);
         let there = app::read_settings(&to).ok().and_then(|s| s["from"].as_str()?.rsplit_once(' ').map(|(l, _)| l.to_string()));
         let same = |l: &str| l.trim_end_matches('/').trim_end_matches(".git").to_lowercase();
-        if let Some(there) = there.filter(|l| same(l) != same(&from_clean)) {
+        if let Some(there) = there.filter(|l| same(&unpinned(l)) != same(&unpinned(&from_clean))) {
             return Err(format!("you have another app called {name} already, from {there}. To have this one too, give it a name of its own: liquid install {raw} --as NAME"))
         }
         if to.exists() { return Err(format!("{name} is installed already, in {}. It may have changes of yours, so nothing was replaced. `{name} update` gets what is new and keeps them", to.display())) }
@@ -525,7 +542,7 @@ fn cmd_remove_or_uninstall(words: &mut Vec<String>, folder: Option<&Path>, me: &
 
     if let Some(app) = folder && !is_uninstall {
         if let Some(p) = first {
-            let Some(pdir) = find_plugin_dir(app, p) else { return Err(format!("{me} has no plugin {p}. `{me} remove` without a name removes {me} itself")) };
+            let Some(pdir) = find_plugin_dir(app, p) else { return Err(format!("{me} has no plugin {p}. To remove an app: liquid uninstall NAME")) };
             let plugins_root = app.join("plugins");
             let backup_root = app.join(".liquid");
             fs::create_dir_all(&backup_root).map_err(at(&backup_root))?;
@@ -563,8 +580,11 @@ fn cmd_remove_or_uninstall(words: &mut Vec<String>, folder: Option<&Path>, me: &
 }
 
 fn do_remove(which: &str, sure: bool, again: &str, is_uninstall: bool) -> Res {
-    let named = known_apps();
     let folder_canon = os::canonical(which).ok();
+    if which == "liquid" || folder_canon.as_deref().is_some_and(own::is_global) {
+        return Err(format!("liquid is not an app to {}: it holds the plugins of Liquid itself, for every app. To take one of them out: liquid remove -g PLUGIN", if is_uninstall { "uninstall" } else { "remove" }))
+    }
+    let named = known_apps();
     let mut found_apps: Vec<_> = named.iter().filter(|(_, a)| a["name"] == which).collect();
     if found_apps.is_empty() || which.contains('/') || which == "." {
         found_apps = named.iter().filter(|(_, a)| folder_canon.as_ref().is_some_and(|f| Path::new(&text(&a["folder"])) == f)).collect();
@@ -765,12 +785,17 @@ fn update_one(folder: &Path, plugin: Option<&str>, look: bool, head_opt: bool, m
         return Err(format!("{name} does not say where it came from, so there is nothing to update it from. {} says that in \"from\": the link and the commit it was made from", if plugin.is_some() { "Its plugin.json" } else { "Its liquid.json" }))
     };
     let (link, sub) = split_subpath(link_with_sub);
+    // Asked for at `@version`: `fetch` takes that tag, branch or commit, and no newer release replaces it.
+    let pin = versioned(link).1;
+    if head_opt && let Some(v) = pin {
+        return Err(format!("{name} was asked for at version {v}, so --head does not apply to it. To follow its newest commits, get it again without @{v}"))
+    }
     let part = env::temp_dir().join(format!("liquid-update-{}-{}", std::process::id(), crate::util::now()));
     let r = (|| -> Res<String> {
         let (theirs, base) = (part.join("theirs"), part.join("base"));
         fetch(link, &theirs, true)?;
         let head_commit = git_in(&theirs, &["rev-parse", "HEAD"])?;
-        let release = if head_opt { None } else { newest_release_tag(&theirs) };
+        let release = if head_opt || pin.is_some() { None } else { newest_release_tag(&theirs) };
         let (target_commit, target_tag, head_newer) = match &release {
             Some((tag, tag_commit)) => {
                 // Avoid downgrading if commit is already ahead of the newest release tag
@@ -904,7 +929,7 @@ fn cmd_apply(words: &mut Vec<String>, app: &Path, me: &str, who: &str) -> Res {
         let from = if one { there(&format!("{head}^")).ok_or("that is the very first commit, so there is nothing to compare it with")? } else {
             let settings = app::read_settings(app)?;
             let mine = match settings["from"].as_str().and_then(|f| f.rsplit_once(' ')) {
-                Some((l, c)) => there(c).or_else(|| git_in(&theirs, &["fetch", "-q", split_subpath(l).0, c]).ok().and_then(|_| there(c))),
+                Some((l, c)) => there(c).or_else(|| git_in(&theirs, &["fetch", "-q", versioned(l).0, c]).ok().and_then(|_| there(c))),
                 None if app.join(".git").exists() => git_in(&theirs, &["fetch", "-q", &app.display().to_string(), "HEAD"]).ok().and_then(|_| there("FETCH_HEAD")),
                 None => None,
             };

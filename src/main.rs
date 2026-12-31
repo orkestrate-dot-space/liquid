@@ -14,7 +14,7 @@ mod store;
 mod util;
 
 use client::{Client, find_app, nothing};
-use commands::{COMMANDS, connecting, discover_plugins, fetch, find_plugin_dir, git_in, is_link, is_plugin_dir, known_apps, merge_into, plugins_in, pinned, settle, split_subpath, versioned, whole, without_password, write_script};
+use commands::{COMMANDS, connecting, discover_plugins, fetch, find_plugin_dir, from_of, git_in, is_link, is_plugin_dir, known_apps, merge_into, plugins_in, pinned, settle, split_subpath, versioned, whole, without_password, write_script};
 use input::{find_tool, input_from, names_of, short_names, usage};
 use program::text;
 use serde_json::{Value, json};
@@ -36,7 +36,7 @@ const HELP: &str = "liquid: builds and runs apps, and lets you change them while
   liquid update APP [PLUGIN]              get the latest release tag and keep your own changes (--head for HEAD, --dry-run to preview)
   liquid init FOLDER [--name NAME] [--template NAME] [--with PLUGINS]  make a self-contained app. Use . for the folder you are in
   liquid docs [NAME]                      how to write apps and plugins
-  liquid remove NAME                      remove an app and all its data (in an app: `APP remove PLUGIN` removes a plugin)
+  liquid remove NAME                      remove an app and all its data (in an app's folder, NAME is a plugin of that app)
   liquid list                             your apps, and the plugins you have for every app
 
 Each app has its own command, named after it. `init` puts it in the app's folder:
@@ -217,10 +217,10 @@ fn init(to: &str, with: Option<String>, template: Option<String>, custom_name: O
     let derived = if derived.is_empty() { "app" } else { derived };
     let name: String = match custom_name {
         Some(n) => {
-            let valid = n.starts_with(|c: char| c.is_ascii_lowercase()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') && n != "liquid";
+            let valid = n.starts_with(|c: char| c.is_ascii_lowercase()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && n != "liquid";
             if !valid {
                 if new { let _ = os::remove_dir(&full); }
-                return Err(format!("the app cannot be called \"{n}\": use lowercase letters, digits, - or _, starting with a letter (and not \"liquid\")"))
+                return Err(format!("the app cannot be called \"{n}\": use lowercase letters, digits and -, starting with a letter (and not \"liquid\")"))
             }
             n
         }
@@ -297,6 +297,8 @@ fn init(to: &str, with: Option<String>, template: Option<String>, custom_name: O
     }
 
     place::begin_anew(&full, name)?;
+    // Give it its place now, so that `liquid list` shows it before it first starts.
+    place::of(&full, true)?;
     let left = write_script(&full, name)?;
     let own_cmd = os::script_name(name);
     let command = if left.is_none() { format!("./{own_cmd}") } else { var("LIQUID_COMMAND").unwrap_or("liquid".into()) };
@@ -672,8 +674,7 @@ fn take_plugin(app: &Path, link: &str, name: Option<&str>, part: &Path, me: &str
     let to = app.join("plugins").join(&name);
     if to.exists() { return Err(format!("plugins/{name} is there already in this app, and may have changes of yours, so nothing was replaced")) }
 
-    let clean_base = without_password(versioned(base_link).0);
-    let clean = match sub { Some(s) => format!("{clean_base}#{s}"), None => clean_base };
+    let clean = from_of(base_link, sub);
     let app_lang = app::read_settings(app).ok().and_then(|s| s["language"].as_str().map(String::from)).unwrap_or_default();
     let language = settle(&from, theirs.as_deref(), &app_lang, Some(&format!("{clean} {}", git_in(part, &["rev-parse", "HEAD"])?)))?;
     let up = app.join("plugins");
@@ -779,6 +780,8 @@ fn run() -> Res {
                 let app = args.next().unwrap_or_default();
                 place = Some(app_called(&app, "add", &args.0.join(" "))?.display().to_string());
             }
+            // In an app's folder, `liquid remove PLUGIN` is about that app: `liquid uninstall APP` removes apps.
+            "remove" if place.is_none() && !everywhere && args.0.iter().any(|a| !a.starts_with('-')) && find_app(Path::new(".")).is_ok() => (),
             "remove" if place.is_none() && !(everywhere && args.first().is_some_and(|p| find_plugin_dir(&own::global(), p).is_some())) => {
                 return global_cmd("remove", &mut args)
             }
