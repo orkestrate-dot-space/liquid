@@ -110,7 +110,7 @@ impl Daemon {
             "show" => app.show(n)?.into(),
             "jobs" => app.jobs()?,
             "moved" => { app.moved(Path::new(folder))?; Value::Null }
-            "status" => app.status(),
+            "status" => { let mut s = app.status(); s["liquid"] = env!("CARGO_PKG_VERSION").into(); s }
             "inspect" => app.inspect(),
             what => return Err(format!("this Liquid cannot do \"{what}\"")),
         })
