@@ -56,7 +56,6 @@ try {
     if (-not ($dirs | Where-Object { & $norm $_ -ieq (& $norm $candidate) })) { $dirs += $candidate }
   }
   foreach ($d in $dirs) {
-    if ((& $norm $d) -ieq (& $norm $bin) -and -not (Test-Path $exe)) { continue }
     if (-not $env:LIQUID_NO_PATH) {
       # For every terminal from now on. Read as it is written, so that names such as %USERPROFILE% stay in it.
       $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)

@@ -12,6 +12,7 @@ set -eu
 
 repo="https://github.com/orkestrate-dot-space/liquid"
 bin="${LIQUID_BIN:-$HOME/.local/bin}"
+if [ "${1:-}" = "--" ]; then shift; fi
 app="${1:-}"
 
 stop() { echo "liquid: $1" >&2; exit 1; }

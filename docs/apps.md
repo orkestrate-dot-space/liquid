@@ -4,7 +4,7 @@ A Liquid app is a tool that its users' agents can change while they use it. When
 edits the source, loads the change and carries on with its work. It stays connected, and everything the app has saved
 is still there.
 
-    liquid init notes --template default    # or bare `liquid init notes`; add plugins with `--with NAME|LINK,...`
+    liquid init notes --template default    # add plugins with `--with NAME|LINK,...`
     cd notes
     ./notes help                            # starts the app and lists its tools
     ./notes call notes.save --key hello --text "We chose Rust for its size"
