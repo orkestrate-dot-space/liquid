@@ -165,9 +165,8 @@ impl Program {
         c.args(&run[1..]).current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         c.envs(&settings);
         for (k, v) in env { c.env(k, v.as_str().unwrap_or_default()); }
-        // So that what it starts can be found when it goes.
-        os::apart(&mut c);
-        let mut child = os::spawn(&mut c).map_err(|e| format!("{name} does not start ({}): {e}", run.join(" ")))?;
+        // So that what it starts can be found when it goes, and it does not outlive Liquid.
+        let mut child = os::spawn_tied(&mut c).map_err(|e| format!("{name} does not start ({}): {e}", run.join(" ")))?;
         let pid = child.id();
         let instance_id = format!("{name}#{}", INSTANCE_SEQ.fetch_add(1, SeqCst) + 1);
         let (input, lines_in) = channel::<String>();

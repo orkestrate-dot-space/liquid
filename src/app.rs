@@ -300,7 +300,8 @@ impl App {
                 }
             }
         }
-        Err(format!("no version of the app starts\n{}", failed.join("\n")))
+        let run = self.says("log");
+        Err(format!("no version of the app starts\n{}\nWhy each version did not start is above, and more is in `{run} log`. Fix what they need, such as a missing program or a port in use, then start the app again. `{run} status` tells what runs.", failed.join("\n")))
     }
 
     /// The app may have changed between the moment its folder was copied and the first use of the copy. The copy runs what
@@ -1223,6 +1224,14 @@ impl App {
     }
     /// The plugins that join in before a tool, the tool, and those that join in after it.
     fn through(self: &Arc<Self>, call: &Arc<Call>, old: Option<Arc<Program>>, bypass: bool) -> Result<Value, Fail> {
+        // The version that serves the tool and those that join in after it, as they are now: a change while the call is in
+        // the plugins before it does not give it to another version, or to the plugins after another version.
+        let pinned = old.is_none();
+        let serving = old.or_else(|| {
+            let g = self.g();
+            g.owners.iter().find(|o| o.0 == call.target).and_then(|o| g.slots.get(&o.1)).map(|s| s.current.clone())
+        });
+        let after = self.subscribers("after", &call.target);
         let mut input = call.input.clone();
         for p in self.subscribers("before", &call.target) {
             match self.join(&p, "before", call, json!({ "tool": call.target, "input": input }), bypass) {
@@ -1243,9 +1252,14 @@ impl App {
         let up = call.clone();
         let _ = tool.piece.set(Box::new(move |v| if let Some(f) = up.piece.get() { f(v) }));
         if call.stopped.load(SeqCst) { return Err(Fail::new(ERR_CANCELLED, talk::STOPPED)) }
-        self.deliver(&mut self.g(), tool, old, bypass);
+        {
+            let mut g = self.g();
+            // While the version it was pinned to still runs, it goes as any call goes there, and waits when calls wait.
+            let old = serving.filter(|p| !pinned || !g.slots.values().any(|s| Arc::ptr_eq(&s.current, p)));
+            self.deliver(&mut g, tool, old, bypass);
+        }
         let mut value = told.recv().map_err(say)??;
-        for p in self.subscribers("after", &call.target) {
+        for p in after {
             match self.join(&p, "after", call, json!({ "tool": call.target, "input": input, "value": value }), bypass) {
                 Ok(Value::Null) => (),
                 Ok(v) => value = v,
@@ -1621,10 +1635,13 @@ impl App {
             }
             if !conflicts.is_empty() { self.holds(folder, &from, &[])? }      // settled by keeping what runs
             if from == last.commit { return Ok(Loaded { n: last.n, text: if last.n == 1 { format!("Nothing has changed: this is version 1 of {}, and it runs.", self.name()) } else { format!("Nothing has changed in {} since the last load.", self.name()) } }) }
+            // Edits saved while this ran are not overwritten.
+            if self.history.look(dir)? != tree { return Ok(Loaded { n: last.n, text: format!("You changed nothing here, and version {} of {} runs. The folder was edited while this ran, so it was left as it is with the newer edits. Load again to add them.", last.n, self.name()) }) }
             self.sync(dir, &last.commit)?;
             return Ok(Loaded { n: last.n, text: format!("You changed nothing here. The folder now holds version {} of {}.", last.n, self.name()) })
         }
         let mut commit = self.history.commit(&tree, &[&from], who, why)?;
+        let mine = commit.clone();
         if from != last.commit {
             let (tree, conflicts) = self.history.merge(&from, &last.commit, &commit, |f| (format!("running ({})", self.history.last_change(&last.commit, f)), "yours".into()))?;
             if !conflicts.is_empty() {
@@ -1635,7 +1652,12 @@ impl App {
             commit = self.history.commit(&tree, &[&last.commit, &commit], who, why)?;
         }
         let mut done = self.become_(&commit, who, why, began, false, None, true)?;
-        self.sync(dir, &commit)?;
+        // Edits saved while this ran are not overwritten. The folder is then known to hold what was loaded from it, so loading
+        // it again adds only the newer edits.
+        if self.history.look(dir)? == tree { self.sync(dir, &commit)? } else {
+            self.holds(folder, &mine, &[])?;
+            done.text = format!("{}\n{} was edited while this loaded, so it was left as it is with the newer edits. Load again to add them.", done.text, dir.display());
+        }
         if dir != self.folder() && let Some(left) = self.sync_app()? { done.text = format!("{}\n{left}", done.text) }
         // Said now, because this is when the test can be written by the one who knows what it is for.
         if self.setting("from").is_string() && self.setting("test").is_null() {
