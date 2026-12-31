@@ -35,7 +35,25 @@ add_to_path() {
   else
     [ -n "$quiet" ] || echo "$file cannot be written. Add this to your shell's settings:"
   fi
-  [ -n "$quiet" ] || echo "  $line"
+  echo "  $line"
+}
+
+verify_checksum() {
+  sums=$1 archive=$2 asset=$3
+  expected=
+  while read -r hash name; do
+    name=${name#\*}
+    if [ "$name" = "$asset" ]; then expected=$hash; break; fi
+  done < "$sums"
+  [ -n "$expected" ] || stop "no checksum for $asset in SHA256SUMS"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$archive" | cut -d' ' -f1)
+  elif command -v shasum >/dev/null 2>&1; then
+    actual=$(shasum -a 256 "$archive" | cut -d' ' -f1)
+  else
+    stop "sha256sum or shasum is needed to verify $asset"
+  fi
+  [ "$actual" = "$expected" ] || stop "checksum mismatch for $asset: expected $expected, got $actual"
 }
 
 # All of it is read before any of it runs.
@@ -56,19 +74,24 @@ case "$arch" in
   *) stop "Liquid has no prebuilt binary for $arch" ;;
 esac
 
-part=$(mktemp -d)
-trap 'rm -rf "$part"' EXIT
-
 if [ -n "${LIQUID_FROM:-}" ]; then
-  url="$LIQUID_FROM/liquid-$os-$arch.tar.gz"
+  base="$LIQUID_FROM"
 elif [ -n "${LIQUID_VERSION:-}" ]; then
-  url="$repo/releases/download/$LIQUID_VERSION/liquid-$os-$arch.tar.gz"
+  base="$repo/releases/download/$LIQUID_VERSION"
 else
-  url="$repo/releases/latest/download/liquid-$os-$arch.tar.gz"
+  base="$repo/releases/latest/download"
 fi
+url="$base/liquid-$os-$arch.tar.gz"
 
 had=$(command -v liquid || true)
 if [ -z "$had" ] && [ -x "$bin/liquid" ]; then had="$bin/liquid"; fi
+if [ -z "${LIQUID_BIN:-}" ] && [ -n "$had" ]; then
+  had_dir=$(dirname "$had")
+  if [ -w "$had_dir" ]; then bin="$had_dir"; fi
+fi
+mkdir -p "$bin"
+part=$(mktemp -d "$bin/.liquid-XXXXXX")
+trap 'rm -rf "$part"' EXIT
 old=
 if [ -n "$had" ]; then old=$("$had" --version 2>/dev/null || echo unknown); fi
 # Liquid before 0.4.0 needs replacing before it can install an app.
@@ -83,10 +106,16 @@ case "$old" in
     esac
     ;;
 esac
+show_help=
 if [ -z "$app" ] || [ -z "$had" ] || [ -n "$old_too_old" ]; then
-  mkdir -p "$bin"
   [ -n "$app" ] || echo "Downloading Liquid ($os-$arch)..."
   curl -fsSL --retry 3 "$url" -o "$part/liquid.tar.gz" || stop "could not download $url"
+  sums="$part/SHA256SUMS"
+  if curl -fsSL --retry 3 "$base/SHA256SUMS" -o "$sums" 2>/dev/null; then
+    verify_checksum "$sums" "$part/liquid.tar.gz" "liquid-$os-$arch.tar.gz"
+  elif [ -z "${LIQUID_FROM:-}" ]; then
+    stop "could not download $base/SHA256SUMS"
+  fi
   tar -xzf "$part/liquid.tar.gz" -C "$part"
   chmod 755 "$part/liquid"
   mv "$part/liquid" "$bin/liquid"
@@ -97,7 +126,7 @@ if [ -z "$app" ] || [ -z "$had" ] || [ -n "$old_too_old" ]; then
       echo "Updated liquid $old -> $new_version in $bin/liquid"
     else
       echo "Installed liquid $new_version to $bin/liquid"
-      echo "Run 'liquid --help' to get started"
+      show_help=1
     fi
   fi
 fi
@@ -111,5 +140,6 @@ if [ -n "$app" ]; then PATH="${new:+$new:}$PATH" "$had" install "$@"; fi
 if [ -n "$new" ]; then
   if [ -n "$app" ]; then add_to_path "$new" quiet; else echo; add_to_path "$new"; fi
 fi
+[ -z "$show_help" ] || echo "Run 'liquid --help' to get started"
 }
 main "$@"
