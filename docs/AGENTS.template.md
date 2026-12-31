@@ -31,7 +31,7 @@ it.
     GitHub topic `<app>-plugin`.
   - `{liquid} add NAME` puts an official plugin in `plugins/liquid/<name>/` and loads it (pass `--no-load` to inspect
     first). `{liquid} add LINK` puts one from Git in `plugins/<name>/`, and none of it runs until you load: read it first.
-  - `{liquid} remove NAME` removes a plugin and loads (undoable with `{liquid} undo N`).
+  - `{liquid} remove PLUGIN` removes a plugin and loads (undoable with `{liquid} undo N`).
 - **Verify, inspect, and roll back:**
   - `{liquid} check` builds and validates edits without switching versions.
   - `{liquid} status --live` shows running PIDs, in-flight calls, and active contributions (`host/inspect`).
@@ -42,8 +42,8 @@ it.
 - **Collaborate and share:** `{liquid} copy NAME` creates an isolated working copy. `{liquid} show LINK` /
   `{liquid} apply LINK` inspect and merge changes from another copy. `{liquid} show N --patch` exports a patch.
 
-If a tool of the app has the same name as one of these commands, the tool wins. Put `app` in front for the command, as
-in `{liquid} app add LINK`.
+If a tool of the app has the same name as one of these commands, the tool wins (a load warns about it). Put `app` in
+front for the command, as in `{liquid} app add LINK`.
 
 Keep this file useful to the next agent. Say here where to change what, such as "a time limit:
 `plugins/pages/index.ts`".

@@ -4,8 +4,8 @@ Read this before you install an app or a plugin, or let an agent do it:
 
 - **Apps and plugins can do anything you can do on your computer.** Liquid has no permission system. Install only what
   you trust. After `add LINK`, none of the plugin's code runs until the app's next `load` or `check`, or its first
-  start if it has never run, so read it first. Adding an official plugin by its name loads the app, and with it
-  whatever else is waiting in its folder; `--no-load` leaves that to you. `install LINK` starts the app at once.
+  start if it has never run, so read it first. Adding an official plugin by its name loads it into a running app, and
+  with it whatever else is waiting in its folder; `--no-load` leaves that to you. `install LINK` starts the app at once.
 - **An agent that can run an app's command can change the app.** That is the point of Liquid. Every version is kept,
   with who made it and why, and `undo` takes one back. It cannot take back what the app did elsewhere, such as an
   email it sent.
@@ -22,7 +22,8 @@ Read this before you install an app or a plugin, or let an agent do it:
   makes a bare filtered clone (`git clone --bare --filter=blob:none`, without file contents) to compare commits. Some
   `liquid` commands, such as `list` and `init`, check GitHub for a newer Liquid when you type them in a terminal, at
   most once a day, with `git ls-remote`. These requests send nothing about you or your apps.
-  `LIQUID_NO_UPDATE_NOTIFIER=1` turns both off. Installing, building and updating download what they need.
+  `LIQUID_NO_UPDATE_NOTIFIER=1` turns both off. Installing, building and updating download what they need; the
+  installers check the downloaded archive against `SHA256SUMS` from the same release before unpacking it.
 
 ## Reporting a vulnerability
 

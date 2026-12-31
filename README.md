@@ -34,10 +34,12 @@ irm https://github.com/orkestrate-dot-space/liquid/releases/latest/download/inst
 
 This installs a single zero-dependency binary, `~/.local/bin/liquid` (`.local\bin\liquid.exe` in your user folder on
 Windows), and puts that folder on your PATH in every terminal you open from then on. On Mac and Linux it prints the line
-to run for the terminal you are in. To update Liquid, run the same line again.
+to run for the terminal you are in, before the hint to run `liquid --help`. The installer checks the archive against
+`SHA256SUMS` before unpacking it. To update Liquid, run the same line again. Running apps keep the Liquid they started
+with until stopped; an app's `status` says when it is on an older one.
 
-Liquid itself needs only [Git](https://git-scm.com/downloads), for getting and updating apps and plugins, and `curl`
-and `tar` to run the installer on Mac and Linux. A plugin needs what its language needs:
+Liquid itself needs only [Git](https://git-scm.com/downloads), for getting and updating apps and plugins, and `curl`,
+`tar` and `sha256sum` or `shasum` to run the installer on Mac and Linux. A plugin needs what its language needs:
 
 | For | You need |
 |---|---|
@@ -60,10 +62,11 @@ cd notes
 ```
 
 `liquid init` creates a `notes/notes` launcher: `./notes help` starts the app and lists its tools, and `./notes stop`
-stops it. Or add the TypeScript builder with `liquid init notes --with typescript` (combine it with `--template NAME`
-to start from a template too), which needs Bun. Connect the app to your agent (`./notes mcp --help` prints the command
-for Claude Code, Codex and OpenCode) and ask for what you want it to do. To change it yourself, edit a plugin under
-`plugins/` and run:
+stops it. `--name NAME` names the app and launcher differently from the folder: lowercase letters, digits and `-`,
+starting with a letter (not `liquid`). Or add the TypeScript builder with `liquid init notes --with typescript`
+(combine it with `--template NAME` to start from a template too), which needs Bun. Connect the app to your agent
+(`./notes mcp --help` prints the command for Claude Code, Codex and OpenCode) and ask for what you want it to do. To
+change it yourself, edit a plugin under `plugins/` and run:
 
 ```sh
 ./notes load -m "what I changed"
@@ -112,8 +115,10 @@ On Windows, in PowerShell:
 iex "& {$(irm https://github.com/orkestrate-dot-space/liquid/releases/latest/download/install.ps1)} github.com/YOUR-NAME/notes"
 ```
 
-People use the app by its name, and never need to know about Liquid. `notes update` brings in your latest changes and
-keeps theirs. `liquid uninstall notes` (or `liquid remove notes`) uninstalls it, after showing what will be deleted.
+It prints the `PATH` line for your terminal, as the Liquid installer does. People use the app by its name, and never
+need to know about Liquid. `notes update` brings in your latest changes and keeps theirs. `liquid uninstall notes`
+lists what will be deleted; add `--yes` (or `-y`) to remove the app and its data. Outside an app's folder,
+`liquid remove notes` does the same; inside one, `liquid remove NAME` removes a plugin.
 
 To help people find your app, add the topic `liquid-app` to its GitHub repository. [Everything with that
 topic](https://github.com/topics/liquid-app) is listed in one place. Name the topic of a plugin after the app it is for, such
