@@ -68,6 +68,7 @@ else
 fi
 
 had=$(command -v liquid || true)
+if [ -z "$had" ] && [ -x "$bin/liquid" ]; then had="$bin/liquid"; fi
 old=
 if [ -n "$had" ]; then old=$("$had" --version 2>/dev/null || echo unknown); fi
 # Liquid before 0.4.0 needs replacing before it can install an app.
