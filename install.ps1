@@ -31,7 +31,8 @@ if ($old -match '^(\d+)\.(\d+)') {
 
 # There is one build for Windows. Windows 11 on Arm runs it too.
 $arch = 'x64'
-$url = if ($env:LIQUID_FROM) { "$($env:LIQUID_FROM)/liquid-windows-$arch.zip" } elseif ($env:LIQUID_VERSION) { "$repo/releases/download/$($env:LIQUID_VERSION)/liquid-windows-$arch.zip" } else { "$repo/releases/latest/download/liquid-windows-$arch.zip" }
+$base = if ($env:LIQUID_FROM) { $env:LIQUID_FROM } elseif ($env:LIQUID_VERSION) { "$repo/releases/download/$($env:LIQUID_VERSION)" } else { "$repo/releases/latest/download" }
+$url = "$base/liquid-windows-$arch.zip"
 
 $part = Join-Path ([System.IO.Path]::GetTempPath()) "liquid-install-$PID"
 New-Item -ItemType Directory -Force -Path $part | Out-Null
@@ -39,9 +40,40 @@ try {
   if (-not $app -or -not $hadLiquid -or $oldTooOld) {
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
     if (-not $app) { Write-Output "Downloading Liquid (windows-$arch)..." }
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $part 'liquid.zip')
-    Expand-Archive -Path (Join-Path $part 'liquid.zip') -DestinationPath $part -Force
-    Move-Item -Force (Join-Path $part 'liquid.exe') $exe
+    $zip = Join-Path $part 'liquid.zip'
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
+    $sums = Join-Path $part 'SHA256SUMS'
+    $haveSums = $true
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
+    } catch {
+      if ($env:LIQUID_FROM) { $haveSums = $false } else { throw "could not download $base/SHA256SUMS" }
+    }
+    if ($haveSums) {
+      $asset = "liquid-windows-$arch.zip"
+      $expected = $null
+      foreach ($line in Get-Content $sums) {
+        if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -eq $asset) { $expected = $Matches[1].ToLowerInvariant(); break }
+      }
+      if (-not $expected) { throw "no checksum for $asset in SHA256SUMS" }
+      $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
+      if ($actual -ne $expected) { throw "checksum mismatch for $asset (expected $expected, got $actual)" }
+    }
+    Expand-Archive -Path $zip -DestinationPath $part -Force
+    $newExe = Join-Path $part 'liquid.exe'
+    if (Test-Path $exe) {
+      Get-ChildItem -Path (Join-Path $bin 'liquid.exe.old-*') -ErrorAction SilentlyContinue | ForEach-Object {
+        Remove-Item -Force -ErrorAction SilentlyContinue $_.FullName
+      }
+      Move-Item -Force $exe "$exe.old-$PID"
+    }
+    try {
+      Move-Item -Force $newExe $exe
+      Remove-Item -Force -ErrorAction SilentlyContinue "$exe.old-$PID"
+    } catch {
+      if (Test-Path "$exe.old-$PID") { Move-Item -Force -ErrorAction SilentlyContinue "$exe.old-$PID" $exe }
+      throw
+    }
     if (-not $app) {
       $new = (& $exe --version 2>$null | Out-String).Trim()
       if ($old) {

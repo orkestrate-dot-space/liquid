@@ -12,6 +12,10 @@ says() { grep -qF -- "$1" out || { echo "MISSING: $1"; cat out; exit 1; }; echo 
 "${clean[@]}" bash -c "curl -fsSL '$from/install.sh' | sh" > out 2>&1 || { cat out; exit 1; }
 cat out
 says 'Installed liquid'
+path_at=$(grep -nF -m1 'export PATH=' out | cut -d: -f1 || true)
+help_at=$(grep -nF -m1 "Run 'liquid --help' to get started" out | cut -d: -f1 || true)
+[ -n "$path_at" ] && [ -n "$help_at" ] && [ "$path_at" -lt "$help_at" ] || { echo 'the PATH hint should come before the help line'; cat out; exit 1; }
+echo 'ok: PATH hint comes before help'
 [ ! -e "$home/.bun" ] || { echo 'Bun should not be installed'; exit 1; }
 
 # What someone gets who opens a new terminal afterwards, with nothing else done. On a Mac that is a login shell, which reads
@@ -47,6 +51,7 @@ mkdir -p "$home/user"
 "${user[@]}" PATH="/usr/bin:/bin" bash -c "curl -fsSL '$from/install.sh' | sh -s -- '$app'" > out 2>&1 || { cat out; exit 1; }
 cat out
 says 'Installed hello.'
+says 'export PATH='
 fresh "$home/user" 'hello hi'; says 'hello world'
 "${user[@]}" PATH="$home/user/.local/bin:/usr/bin:/bin" bash -euc "hello hi && hello uninstall --help && liquid uninstall hello --yes" > out 2>&1 || { cat out; exit 1; }
 says 'hello world'
