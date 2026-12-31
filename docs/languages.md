@@ -36,7 +36,7 @@ A builder can be written in any language, including the one it supports. Its `pl
 }
 ```
 
-Both commands run in a copy of the plugin's folder. The builder itself speaks JSON-RPC 2.0 (`protocolVersion: 2`) and exposes an `internal: true` tool named `prepare`:
+Both commands run in a copy of the plugin's folder. The builder itself speaks JSON-RPC 2.0 (`protocolVersion: 2`) and exposes an `internal: true` tool named `<name>.prepare` (for example `typescript.prepare`):
 
 Input:
 
@@ -80,9 +80,9 @@ Each message is one UTF-8 JSON-RPC 2.0 object (`"jsonrpc": "2.0"`) on a line of 
 
 A `Tool` object has `{ name: "plugin.tool", description?: "", input?: { JSON Schema }, output?: { JSON Schema }, readOnly?: bool, internal?: bool }`. `readOnly` tells agents that the tool changes nothing (`readOnlyHint` in MCP). Tools marked `"internal": true` are hidden from agent-facing `tools/list` but remain callable via plugin-to-plugin `tools/call`.
 
-Liquid checks the input of a call against the tool's `input` schema first, and again when a `before` plugin has changed it. It looks at `type`, `enum`, `properties`, `required`, `additionalProperties`, `items`, `anyOf`, and `oneOf`. On mismatch it returns `-32602` with `data: { tool, missingFields?, unknownFields?, expectedSchema? }`.
+Liquid checks the input of a call against the tool's `input` schema first, and again when a `before` plugin has changed it. It looks at `type`, `enum`, `properties`, `required`, `additionalProperties` (including `false`, which refuses fields it does not name), `items`, `anyOf`, and `oneOf`. On mismatch it returns `-32602` with `data: { tool, missingFields?, unknownFields?, expectedSchema? }`.
 
-`output` is what the tool gives. When it is an object with known fields, agents see it as `outputSchema` in MCP and get the answer as `structuredContent` too. An answer that does not fit is then an error for the agent, which says what is wrong and holds the answer. Calls between plugins are not checked. What changed in the app comes with an answer as its last text, and in `_news` of the structured part, because some agents show only that. A picture is never announced this way.
+`output` is what the tool gives. When it is an object with known fields, agents see it as `outputSchema` in MCP and get the answer as `structuredContent` too. If a call comes before the agent asked for the tool list, Liquid lists the tools first so the check still happens. An answer that does not fit is then an error for the agent, which says what is wrong and holds the answer. Calls between plugins are not checked. What changed in the app comes with an answer as its last text, and in `_news` of the structured part when the output schema allows it (not when `additionalProperties` is `false` unless `_news` is one of its fields), because some agents show only that. A picture is never announced this way.
 
 In MCP a tool has a short name, such as `add`, unless two plugins have one called that. `_meta["liquid/tool"]` always has the full name, `notes.add`, for programs that want to tell which plugin a tool is from.
 
@@ -101,7 +101,7 @@ In MCP a tool has a short name, such as `add`, unless two plugins have one calle
 | `state/read` | req | `{ state, key }` | `{ value: { value, rev } | null }` |
 | `state/write` | req | `{ state, key, value?, rev?, remove? }` | `{ value: bool }` |
 | `state/list` | req | `{ state, from?, to?, limit?, last? }` | `{ value: [{ key, value, rev }] }` |
-| `state/keys` | req | `{ state, from?, to?, limit?, last? }` | `{ value: [string] }` |
+| `state/keys` | req | `{ state }` | `{ value: [string] }` |
 | `state/search` | req | `{ state, text, limit? }` | `{ value: [{ key, value, rev }] }` |
 | `job/step` | req | `{ name, _meta?: { parentId? } }` | `{ value: { done, value?, moved? } }` |
 | `job/complete` | req | `{ name, value, _meta?: { parentId? } }` | `{ value: null }` |

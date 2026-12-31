@@ -11,11 +11,13 @@ is still there.
     ./notes call notes.get --key hello
     ./notes stop                            # stops the app
 
-The `default` template is in Python and needs Python 3. `--template NAME` picks a template from liquid-plugins, while
+The `default` template is in Python and needs Python 3. `--template NAME` picks a template from liquid-plugins,
 `--with PLUGINS` adds official plugins or Git links to the new app (for example `--with typescript` for the TypeScript
-builder). TypeScript plugins, which most official ones are, need Bun.
+builder), and `--language NAME` starts from an installed language builder. TypeScript plugins, which most official ones
+are, need Bun.
 
-`liquid init .` turns the folder you are in into an app.
+`liquid init .` turns the folder you are in into an app. `--name NAME` sets the app's name and its command instead of
+the folder name: lowercase letters, digits and `-`, starting with a letter, and not `liquid`.
 
 `liquid` builds and runs apps. People use an app by its own name: `init` creates a small launcher, `notes/notes`, for
 that. `./notes help` starts the app and lists its tools, and `./notes stop` stops it. Link the launcher into a folder on
@@ -26,8 +28,8 @@ tool wins, and Liquid's command is `notes app add`. In the app's folder, `liquid
 
 `notes mcp --help` prints how to connect the app to Claude Code, Codex, OpenCode or another agent.
 
-Apps run side by side, each with its own processes, data and versions. `liquid list` shows them all, except those
-started with a different `LIQUID_DATA`.
+Apps run side by side, each with its own processes, data and versions. `liquid list` shows them all, including apps
+made with `init` that have not started yet (marked `new`), except those started with a different `LIQUID_DATA`.
 
 ## What an app is made of
 
@@ -124,9 +126,13 @@ Add a plugin to an app with `APP add`:
 - Official plugins (`APP add handles`, `APP add typescript`) install from `orkestrate-dot-space/liquid-plugins` into `plugins/liquid/<name>/`, and are loaded at once (`load -m "add <name>"`). Pass `--no-load` to look at the source first. They have no version numbers: `add` and `update` take the newest, and `APP add storage@COMMIT` takes that commit.
 - External Git plugins (`APP add ann/beats`, `APP add ann/beats@1.2.0`, `APP add ann/tools#beats@1.2.0` for one in a folder) install into `plugins/<name>/`. None of it runs until the next `APP load` or `APP check`, so read it first.
 
-`APP remove PLUGIN` deletes the plugin directory (accepting either `<name>` or `liquid/<name>`) and loads the change. It rolls back cleanly if the load fails, and is undoable via `APP undo N`.
+`APP remove PLUGIN` (or `liquid remove PLUGIN` in the app's folder) deletes the plugin directory (accepting either
+`<name>` or `liquid/<name>`) and loads the change. It rolls back cleanly if the load fails, and is undoable via
+`APP undo N`.
 
-`APP update NAME` brings in what the plugin's maker has changed since (tag-aware for `@ref` specs), and keeps your changes.
+`APP update NAME` brings in what the plugin's maker has changed since and keeps your changes. Without a pin it takes the
+newest stable release tag, or HEAD if there is none; `--head` takes the newest commit even when a tag exists. A plugin
+added from a Git link at `@version` stays on that tag, branch or commit, and `--head` does not apply to it.
 
 **For every app on this computer.** With `-g`, a plugin goes into Liquid's global app (`apps/liquid` in Liquid's data folder):
 
@@ -134,7 +140,7 @@ Add a plugin to an app with `APP add`:
     liquid init game --with zig           # any new app can use it now
     liquid add zig                        # or put it in the app you are in
 
-Any `-g` plugin can also override Liquid's built-in CLI commands (`list`, `search`, `install`, `uninstall`, `run`, `remove`, `update`, `apply`) in any language. Pass `--original` (or `APP app CMD`) to bypass the override and run the native Rust fallback immediately.
+Any `-g` plugin can also override Liquid's built-in CLI commands (`list`, `search`, `install`, `uninstall`, `run`, `remove`, `update`, `apply`) in any language. Pass `--original` (or `APP app CMD`) to bypass the override and run the native Rust fallback immediately. `liquid remove -g PLUGIN` takes a `-g` plugin out again. Loading an app warns which commands its tools take the place of, and how to reach Liquid's own.
 
 **Sharing a plugin.** Put its folder in a repository of its own (or inside a monorepo like `liquid-plugins`), with `plugin.json` or a builder-matched entrypoint (`index.ts`, `index.py`, `package.blood`, etc.) and a `README.md`. Give the repository a topic named after the app it is for, such as `notes-plugin`, so others can find it.
 
@@ -151,7 +157,7 @@ Every version is kept:
 - `APP versions` lists them, and `APP show N` shows what version N changed.
 - `APP undo N` reverses that one change and keeps everything after it (add `--restore-state` when reverting across a state format change).
 - `APP back N` returns the whole app to version N (also supports `--restore-state`).
-- `APP status --live` calls `host/inspect` to show running PIDs, in-flight calls, and active contributions.
+- `APP status` shows the running version, and warns when the app is still on an older Liquid; `APP status --live` calls `host/inspect` to show running PIDs, in-flight calls, and active contributions.
 
 If others are changing the app at the same time, `APP copy NAME` gives you a folder of your own. Loading it adds only your changes, and shows both sides if they conflict.
 
@@ -162,7 +168,7 @@ The app's folder can be a Git repository. Liquid keeps its own history elsewhere
 - When a message mentions a limit, say where to change it: "cut at 20000 characters; the limit is `MOST` in `plugins/pages/index.ts`".
 - In `AGENTS.md`, list which file to edit for what.
 
-Liquid validates every tool call's input against its schema before running the tool. On mismatch the agent gets an MCP tool result with `isError: true` and the reason as text. A plugin that calls a tool gets `-32602` with structured `data` (`tool`, `missingFields`, `unknownFields`, `expectedSchema`).
+Liquid validates every tool call's input against its schema before running the tool, including refusing unknown fields when the schema says `"additionalProperties": false`. On mismatch the agent gets an MCP tool result with `isError: true` and the reason as text. A plugin that calls a tool gets `-32602` with structured `data` (`tool`, `missingFields`, `unknownFields`, `expectedSchema`).
 
 ## Settings and keys
 
@@ -224,11 +230,13 @@ On Windows, in PowerShell:
 
     iex "& {$(irm https://github.com/orkestrate-dot-space/liquid/releases/latest/download/install.ps1)} github.com/YOUR-NAME/notes"
 
-It installs Liquid if it isn't there (no Bun required). People who have Liquid can also type `liquid install LINK` (or `liquid install LINK@1.2.0` for a Git tag/ref, or `--as NAME` to rename).
+It installs Liquid if it isn't there (no Bun required). People who have Liquid can also type `liquid install LINK` (or
+`liquid install LINK@1.2.0` for a Git tag/ref, kept by `update`; `--head` for the newest commit, or `--as NAME` to
+rename).
 
 Someone who cloned your repository to work on it types `liquid install` in its folder. They get what is new with `git pull`, and make it live with `APP load -m "why"`.
 
-**Updates.** `APP update` merges upstream changes with local edits (tag-aware when installed at a version tag). On conflict or failure, the app stays as it was and the merged source is put in a folder to sort out. `APP update --dry-run` shows what would change.
+**Updates.** `APP update` merges upstream changes with local edits. Without a pin it takes the newest stable release tag, or HEAD if there is none; `--head` takes the newest commit even when a release tag exists. A link installed at `@version` stays on that tag, branch or commit (and `--head` does not apply to it). On conflict or failure, the app stays as it was and the merged source is put in a folder to sort out; `APP update --dry-run` shows what would change, and `APP update --abort` (or `--discard`) removes an unfinished update folder. `APP update PLUGIN` does the same for one plugin.
 
 **Sharing a single change.**
 
@@ -239,7 +247,10 @@ Someone who cloned your repository to work on it types `liquid install` in its f
 
 **Prebuilt programs.** Run `liquid build` before sharing a compiled app to cache binaries under `.liquid/built/`.
 
-**Removing.** `liquid uninstall NAME` (or `liquid remove NAME`) lists what would be deleted. Add `--yes` to delete the app and its data.
+**Removing.** `liquid uninstall NAME` lists what would be deleted; add `--yes` (or `-y`) to stop the app and delete it
+and its data. Outside an app's folder, `liquid remove NAME` does the same; inside one, `liquid remove PLUGIN` removes one
+plugin instead. `liquid uninstall liquid` is refused, because Liquid holds the plugins for every app; take one out with
+`liquid remove -g PLUGIN`.
 
 ## Limits
 
@@ -260,4 +271,4 @@ Someone who cloned your repository to work on it types `liquid install` in its f
 | Slow loads / huge `data/programs/` for Rust plugin | Default `"keep"` is `["."]` (copies `target/`) | Set `"keep": ["target/release/<bin>"]` in `plugins/<name>/plugin.json` |
 | Broken data after an update | State format changed without a version bump | Run `APP undo N --restore-state` (or `back N --restore-state`) |
 | Overridden CLI command misbehaves | A `-g` plugin replaced a built-in command | Add `--original` or run `APP app CMD`, then `liquid undo N -g` |
-| App has a tool named like a Liquid command | App tools take precedence over commands | Put `app` in front: `APP app add LINK` |
+| App has a tool named like a Liquid command | App tools take precedence over commands, and a load warns | Put `app` in front: `APP app add LINK` |
