@@ -26,10 +26,11 @@ struct Daemon {
 }
 
 impl Daemon {
-    fn stop(&self) {
+    fn stop(&self) { self.stop_inner(true) }
+    fn stop_inner(&self, remove_socket: bool) {
         if self.stopping.swap(true, SeqCst) { return }
         self.app.close();
-        let _ = fs::remove_file(&self.socket);
+        if remove_socket { let _ = fs::remove_file(&self.socket); }
         // All are closed before the one that asked for the stop hears of it, so no later call is lost in here.
         for s in lock(&self.open).values() { let _ = s.shutdown(Shutdown::Both); }
         exit(0);
@@ -201,6 +202,27 @@ pub fn run(folder: &Path, data: &Path) -> Res {
     let listener = match listener { Ok(l) => Arc::new(l), Err(e) => { d.app.close(); eprintln!("liquid: {e}"); told(json!({ "error": e })); exit(1) } };
     eprintln!("liquid: {} runs, version {}", d.app.name(), d.app.version().n);
     told(json!({ "ready": true }));
+    let (me, lock_path) = (d.clone(), file);
+    thread::spawn(move || {
+        // Keeps the lock file open for the daemon's lifetime and stops cleanly if its data, socket, or idle folder is deleted.
+        let _held = held;
+        let mut missing = 0u8;
+        loop {
+            sleep(15_000);
+            if !os::same_file(&lock_path, &_held) || !me.socket.exists() {
+                eprintln!("liquid: {} data or socket gone, stopping", me.app.name());
+                me.stop_inner(false);
+            } else if !me.app.folder().exists() && lock(&me.watchers).is_empty() && lock(&me.open).is_empty() {
+                missing = missing.saturating_add(1);
+                if missing >= 2 {
+                    eprintln!("liquid: {} folder gone, stopping", me.app.name());
+                    me.stop();
+                }
+            } else {
+                missing = 0;
+            }
+        }
+    });
     loop {
         match listener.next() {
             Ok(s) => { let (d, l) = (d.clone(), listener.clone()); thread::spawn(move || if l.admits(&s) { d.serve(s) }); }

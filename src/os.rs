@@ -227,6 +227,11 @@ exec "$liquid" --as {name} --app "$here" "$@"
     pub fn end_output() {
         if let Ok(null) = fs::File::options().write(true).open("/dev/null") { unsafe { libc::dup2(null.as_raw_fd(), 1); } }
     }
+    /// Whether `path` still refers to the same file as the open handle `file`.
+    pub fn same_file(path: &Path, file: &fs::File) -> bool {
+        let (Ok(a), Ok(b)) = (fs::metadata(path), file.metadata()) else { return false };
+        (a.dev(), a.ino()) == (b.dev(), b.ino())
+    }
 }
 
 #[cfg(windows)]
@@ -401,4 +406,25 @@ mod this {
         Ok(move || { let _ = asked.recv(); })
     }
     pub fn end_output() {}
+    /// Whether `path` still exists (Windows prevents unlinking an open lock file).
+    pub fn same_file(path: &Path, _file: &fs::File) -> bool { path.exists() }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn same_file_detects_unlink_and_replace() {
+        let dir = std::env::temp_dir().join(format!("liquid-same-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lock");
+        let held = std::fs::File::create(&path).unwrap();
+        assert!(same_file(&path, &held));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!same_file(&path, &held));
+        std::fs::File::create(&path).unwrap();
+        assert!(!same_file(&path, &held));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
