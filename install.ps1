@@ -14,10 +14,12 @@ $app = if ($Rest -and $Rest.Length -gt 0) { $Rest[0] } else { '' }
 $has = { param($c) [bool](Get-Command $c -ErrorAction SilentlyContinue) }
 $norm = { param($p) [Environment]::ExpandEnvironmentVariables([string]$p).Trim().TrimEnd('\') }
 $exe = Join-Path $bin 'liquid.exe'
-$hadLiquid = & $has liquid
+$liquidCmd = (Get-Command liquid -ErrorAction SilentlyContinue).Source
+if (-not $liquidCmd -and (Test-Path $exe)) { $liquidCmd = $exe }
+$hadLiquid = [bool]$liquidCmd
 $old = $null
 if ($hadLiquid) {
-  try { $old = (& liquid --version 2>$null | Out-String).Trim() } catch { $old = 'unknown' }
+  try { $old = (& $liquidCmd --version 2>$null | Out-String).Trim() } catch { $old = 'unknown' }
 }
 # Liquid before 0.4.0 needs replacing before it can install an app.
 $oldTooOld = $false
