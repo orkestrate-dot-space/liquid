@@ -124,6 +124,9 @@ if [ -z "$app" ] || [ -z "$had" ] || [ -n "$old_too_old" ]; then
     new_version=$("$bin/liquid" --version 2>/dev/null || echo unknown)
     if [ -n "$old" ]; then
       echo "Updated liquid $old -> $new_version in $bin/liquid"
+      if [ "$old" != "$new_version" ]; then
+        echo "Running apps stay on $old until stopped (liquid <app> stop) and restarted."
+      fi
     else
       echo "Installed liquid $new_version to $bin/liquid"
       show_help=1

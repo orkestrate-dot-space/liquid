@@ -78,6 +78,9 @@ try {
       $new = (& $exe --version 2>$null | Out-String).Trim()
       if ($old) {
         Write-Output "Updated liquid $old -> $new in $exe"
+        if ($old -ne $new) {
+          Write-Output "Running apps stay on $old until stopped (liquid <app> stop) and restarted."
+        }
       } else {
         Write-Output "Installed liquid $new to $exe"
         Write-Output "Run 'liquid --help' to get started"
