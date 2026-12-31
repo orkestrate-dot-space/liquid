@@ -133,7 +133,13 @@ impl Server {
         }).collect())
     }
     /// What the agent was told that a tool gives.
-    fn output_of(&self, name: &Value) -> Option<Value> {
+    /// Lists the tools first when a call comes before the agent asked for them.
+    fn output_of(self: &Arc<Self>, name: &Value) -> Option<Value> {
+        let unlisted = lock(&self.state).listed.is_none();
+        if unlisted && let Ok(all) = self.list() {
+            let mut s = lock(&self.state);
+            if s.listed.is_none() { s.listed = Some(all) }
+        }
         lock(&self.state).listed.as_ref()?.as_array()?.iter().find(|t| t["name"] == *name)?.get("outputSchema").cloned()
     }
     /// Tells the agent when the tools it was shown have changed.
@@ -186,10 +192,11 @@ impl Server {
                 lock(&self.state).calls.remove(id);
                 let mut bad = r.is_err();
                 let mut structured = None;
+                let schema = if r.is_ok() { self.output_of(&p["name"]) } else { None };
                 let mut content = r.map_or_else(|e| vec![json!({ "type": "text", "text": e })], |v| {
-                    let Some(schema) = self.output_of(&p["name"]) else { return content_of(&v) };
+                    let Some(schema) = &schema else { return content_of(&v) };
                     // An agent app that checks answers throws away one that is not as announced.
-                    match crate::input::as_said(&schema, &v) {
+                    match crate::input::as_said(schema, &v) {
                         Ok(v) => structured = Some(v),
                         Err(why) => { bad = true; return vec![json!({ "type": "text", "text": format!("{} did its work, but what it gave is not what its output type says: {why}. It gave: {}", text(&p["name"]), text(&v)) })] }
                     }
@@ -203,7 +210,9 @@ impl Server {
                 if !news.is_empty() {
                     let news = news[news.len().saturating_sub(3)..].join("\n");
                     // Some agent apps show only the structured part when there is one.
-                    if let Some(Value::Object(o)) = &mut structured { o.entry(NEWS).or_insert_with(|| news.clone().into()); }
+                    // Not where the output type allows no other field: the agent app would refuse the answer.
+                    let open = schema.as_ref().is_none_or(|s| s["additionalProperties"] != Value::Bool(false) || s["properties"].get(NEWS).is_some());
+                    if open && let Some(Value::Object(o)) = &mut structured { o.entry(NEWS).or_insert_with(|| news.clone().into()); }
                     content.push(json!({ "type": "text", "text": format!("[{news}]") }));
                 }
                 let mut answer = json!({ "content": content, "isError": bad });

@@ -207,7 +207,10 @@ fn look(schema: &Value, v: &mut Value, at: &str, wrong: &mut Vec<String>) {
     let known = schema["properties"].as_object();
     o.retain(|k, x| {
         let Some(s) = known.and_then(|p| p.get(k)) else {
-            if schema["additionalProperties"].is_object() && schema["patternProperties"].is_null() { look(&schema["additionalProperties"], x, &path(k), wrong) }
+            if schema["patternProperties"].is_null() {
+                if schema["additionalProperties"].is_object() { look(&schema["additionalProperties"], x, &path(k), wrong) }
+                else if schema["additionalProperties"] == Value::Bool(false) { wrong.push(format!("{} is not allowed", path(k))) }
+            }
             return true
         };
         let mut w = vec![];
@@ -253,4 +256,28 @@ pub fn dotenv(text: &str) -> Result<BTreeMap<String, String>, usize> {
         rest = after;
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_additional_properties_refuses_unknown_keys() {
+        let schema = json!({ "type": "object", "properties": { "a": { "type": "string" } }, "additionalProperties": false });
+        assert_eq!(as_said(&schema, &json!({ "a": "x" })), Ok(json!({ "a": "x" })));
+        let why = as_said(&schema, &json!({ "a": "x", "b": 1 })).unwrap_err();
+        assert!(why.contains("b is not allowed"), "{why}");
+        let tool = json!({ "name": "t", "input": { "type": "object", "properties": { "inner": schema } } });
+        let why = fits(&tool, &json!({ "inner": { "a": "x", "c": true } })).unwrap_err();
+        assert!(why.contains("inner.c is not allowed"), "{why}");
+    }
+
+    #[test]
+    fn additional_properties_schema_checks_extra_keys() {
+        let schema = json!({ "type": "object", "properties": { "a": { "type": "string" } }, "additionalProperties": { "type": "number" } });
+        assert_eq!(as_said(&schema, &json!({ "a": "x", "b": 2 })), Ok(json!({ "a": "x", "b": 2 })));
+        let why = as_said(&schema, &json!({ "a": "x", "b": "two" })).unwrap_err();
+        assert!(why.contains("b must be a number"), "{why}");
+    }
 }
