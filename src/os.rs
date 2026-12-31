@@ -124,6 +124,45 @@ exec "$liquid" --as {name} --app "$here" "$@"
     /// Makes a process go on when the one that started it ends, and lets what it starts be found.
     pub fn apart(c: &mut Command) { unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); } }
     pub fn stay(c: &mut Command) -> std::io::Result<Child> { apart(c); super::spawn(c) }
+    /// Starts a plugin's program as `apart` does. On Linux it is also told to stop when Liquid ends in any way, also by a crash
+    /// or SIGKILL, so it is not left running without it.
+    #[cfg(target_os = "linux")]
+    pub fn spawn_tied(c: &mut Command) -> std::io::Result<Child> {
+        apart(c);
+        let parent = std::process::id() as libc::pid_t;
+        // Only what is safe between fork and exec: no allocation, no locks.
+        unsafe {
+            c.pre_exec(move || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong);
+                // Liquid may have ended before that was set, and then nothing would tell this one.
+                if libc::getppid() != parent { return Err(std::io::Error::from_raw_os_error(libc::ESRCH)) }
+                Ok(())
+            });
+        }
+        on_one_thread(c)
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub fn spawn_tied(c: &mut Command) -> std::io::Result<Child> { apart(c); super::spawn(c) }
+    /// The signal is sent when the thread that started a program ends, not the process, so all start from one thread that
+    /// lasts as long as Liquid.
+    #[cfg(target_os = "linux")]
+    fn on_one_thread(c: &mut Command) -> std::io::Result<Child> {
+        use std::sync::{Mutex, OnceLock, mpsc::{SendError, Sender, channel}};
+        type Ask = (Command, Sender<(Command, std::io::Result<Child>)>);
+        static STARTER: OnceLock<Mutex<Sender<Ask>>> = OnceLock::new();
+        let gone = || std::io::Error::other("the thread that starts programs is gone");
+        let starter = STARTER.get_or_init(|| {
+            let (tell, told) = channel::<Ask>();
+            std::thread::spawn(move || for (mut c, back) in told { let r = super::spawn(&mut c); let _ = back.send((c, r)); });
+            Mutex::new(tell)
+        });
+        let (back, answer) = channel();
+        let mine = std::mem::replace(c, Command::new(""));
+        if let Err(SendError((mine, _))) = crate::util::lock(starter).send((mine, back)) { *c = mine; return Err(gone()) }
+        let (mine, r) = answer.recv().map_err(|_| gone())?;
+        *c = mine;
+        r
+    }
 
     /// A process and all that it started, also when those made a process group of their own: all share its session.
     pub struct Family(i32);
@@ -306,6 +345,8 @@ mod this {
 
     pub fn quiet(c: &mut Command) { c.creation_flags(CREATE_NO_WINDOW); }
     pub fn apart(c: &mut Command) { c.creation_flags(CREATE_NO_WINDOW); }
+    /// Starts a plugin's program as `apart` does. Its `Family` ends it when Liquid ends.
+    pub fn spawn_tied(c: &mut Command) -> std::io::Result<Child> { apart(c); super::spawn(c) }
     pub fn stay(c: &mut Command) -> std::io::Result<Child> {
         // What this process writes to must not stay open for as long as the new one runs.
         for h in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] { unsafe { SetHandleInformation(h as HANDLE, HANDLE_FLAG_INHERIT, 0); } }
